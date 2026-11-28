@@ -128,6 +128,8 @@ export interface Scene extends Base {
   node?: boolean
   /** Happens at the same time as the previous scene of the chapter: on «Линия истории» they share one moment. */
   together?: boolean
+  /** A position in story time, independent of reading order. Scenes can share a moment ID. */
+  eventMoment?: { id: string; order: number; label?: string }
   /** Emotional intensity, 1–5. Old field: the board now asks only for `tempo`. */
   heat?: number
   /** Pace, only when it stands out: a quiet scene or a tense one. No mark — an ordinary scene. */

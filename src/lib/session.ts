@@ -66,14 +66,15 @@ export function applyTheme(t: Theme) {
 export const isTouch = () => typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches
 export const hotkey = (hint: string) => (isTouch() ? '' : hint)
 
-/** How the board plans the story: chapters as columns, or plot lines with scenes on them. Chosen in Settings. */
-export type BoardLayout = 'columns' | 'line'
+/** The board layout, chosen in Settings. */
+export type BoardLayout = 'montage' | 'columns' | 'line'
 const BOARD_KEY = 'manuscript.boardView'
 export function getBoardLayout(): BoardLayout {
   try {
-    return localStorage.getItem(BOARD_KEY) === 'line' ? 'line' : 'columns'
+    const saved = localStorage.getItem(BOARD_KEY)
+    return saved === 'line' || saved === 'columns' ? saved : 'montage'
   } catch {
-    return 'columns'
+    return 'montage'
   }
 }
 export function setBoardLayout(v: BoardLayout) {

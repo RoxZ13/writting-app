@@ -4,6 +4,11 @@ import { aliveRows, allTexts, dbAll, docText, firstSceneId, openChapterPlan, ope
 
 test.setTimeout(45_000)
 
+// These scenarios also cover the existing layout as an explicit preference.
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('manuscript.boardView', 'columns'))
+})
+
 /**
  * A journey that exposes a real product bug stays in the suite as an expected failure (test.fail).
  * Run with E2E_SHOW_BUGS=1 to see the actual failure instead of the "expected to fail" pass.

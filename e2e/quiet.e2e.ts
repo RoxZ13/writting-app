@@ -1,6 +1,11 @@
 import { expect, test, type Page } from '@playwright/test'
 import { aliveRows, allTexts, openChapterPlan, setChapterMaximum, startStory, waitSaveTick } from './helpers'
 
+// These scenarios exercise the existing board layout with its preference selected.
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('manuscript.boardView', 'columns'))
+})
+
 // Set QUIET_SHOTS to a folder to also save screenshots of the chapter meter in every theme.
 const SHOTS = process.env.QUIET_SHOTS
 

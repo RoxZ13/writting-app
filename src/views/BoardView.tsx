@@ -34,6 +34,7 @@ import {
 import { MarkerCard } from '../components/MarkerCard'
 import { Essence } from '../components/Plot'
 import { SceneSheet } from '../components/SceneSheet'
+import { BoardMontage, SceneBranchLabels } from '../components/BoardMontage'
 import { SceneTransition } from '../components/SceneTransition'
 import { GestureActionButton, SceneActions, SceneGestureButton } from '../components/SceneActions'
 import { StoryLine } from '../components/StoryLine'
@@ -76,14 +77,16 @@ export function BoardView({ data }: { data: ProjectData }) {
   const phone = usePhone()
   useEffect(() => {
     window.scrollTo(0, 0)
-    if (phone) return
+    if (phone || view === 'montage') return
     requestAnimationFrame(() =>
       document
         .querySelector('.card-scene.current, .tl-scene.current')
         ?.scrollIntoView({ inline: 'center', block: phone ? 'center' : 'nearest' }),
     )
-  }, [phone])
+  }, [phone, view])
   const [openScene, setOpenScene] = useState<string | null>(null)
+  const [eventSceneId, setEventSceneId] = useState<string | null>(null)
+  const [montageActions, setMontageActions] = useState<string | null>(null)
   const [transitionFrom, setTransitionFrom] = useState<string | null>(null)
   const sceneInSheet = openScene ? data.sceneById.get(openScene) : undefined
   const sourceScene = transitionFrom ? data.sceneById.get(transitionFrom) : undefined
@@ -92,6 +95,7 @@ export function BoardView({ data }: { data: ProjectData }) {
     || (transitionCandidates.length === 1 && transitionCandidates[0].id !== id)
   const openTransition = (id: string) => {
     setOpenScene(null)
+    setEventSceneId(null)
     setTransitionFrom(id)
   }
   const [openMarker, setOpenMarker] = useState<string | null>(null)
@@ -189,6 +193,41 @@ export function BoardView({ data }: { data: ProjectData }) {
     void undoable('сдвиг главы', () => reorderChapters(ids)).then(() => offerUndo('Глава сдвинута'))
   }
 
+  const renderTouchScene = phone && view === 'montage' ? (scene: Scene) => (
+    <TimelineScene
+      key={scene.id}
+      data={data}
+      scene={scene}
+      lens={lens}
+      montage
+      onOpen={() => { setMontageActions(null); setOpenScene(scene.id) }}
+      onEdit={() => setOpenScene(scene.id)}
+      onTransition={canPlanTransition(scene.id) ? () => openTransition(scene.id) : undefined}
+      actionsOpen={montageActions === scene.id}
+      onActions={() => setMontageActions((id) => id === scene.id ? null : scene.id)}
+      onCloseActions={() => setMontageActions(null)}
+    />
+  ) : undefined
+  const renderChapter = ({ chapter, scenes }: ProjectData['outline'][number]) => {
+    const index = data.chapterIndex.get(chapter.id) ?? 0
+    return (
+      <Column
+        key={chapter.id}
+        data={data}
+        chapter={chapter}
+        scenes={scenes}
+        lens={lens}
+        isFirst={index === 0}
+        montage={view === 'montage'}
+        renderTouchScene={renderTouchScene}
+        onMove={(direction) => moveChapter(index, direction)}
+        onAddAfter={() => void addChapterAfter(index)}
+        onOpenScene={setOpenScene}
+        onOpenMarker={setOpenMarker}
+      />
+    )
+  }
+
   return (
     <div className="board-page">
       {phone && <h1 className="sr-only">Доска</h1>}
@@ -197,8 +236,8 @@ export function BoardView({ data }: { data: ProjectData }) {
         {!phone && <h1>Доска</h1>}
         {/* Filters only once there is something to filter; «+ линия» is always there. */}
         {filters && <span className="lens-label hide-sm">Показать:</span>}
-        <details className={`board-filter-fold ${filters ? 'has-filters' : ''}`}>
-          {filters && <summary><span>Фильтры</span><span className="muted">{lensTitle}</span></summary>}
+        <details className={`board-filter-fold ${filters ? 'has-filters' : ''}`} open={!phone || !filters || undefined}>
+          <summary><span>Фильтры</span><span className="muted">{lensTitle}</span></summary>
           <div className={`seg lens ${filters ? '' : 'bare'}`}>
           {filters && (
             <>
@@ -292,7 +331,7 @@ export function BoardView({ data }: { data: ProjectData }) {
       )}
       {lens.kind === 'line' && data.lineById.get(lens.id) && <LineNote data={data} lineId={lens.id} onGone={() => setLens({ kind: 'all' })} />}
 
-      {phone ? (
+      {phone && view !== 'montage' ? (
         <Timeline data={data} lens={lens} onOpenScene={setOpenScene} onOpenMarker={setOpenMarker} transitionAction={(id) => canPlanTransition(id) ? () => openTransition(id) : undefined} />
       ) : view === 'line' ? (
         <StoryLine
@@ -308,27 +347,31 @@ export function BoardView({ data }: { data: ProjectData }) {
             screenReaderInstructions: { draggable: 'Пробел поднимает карточку, стрелки двигают, пробел кладёт, Escape отменяет. Enter открывает сцену.' },
           }}
           collisionDetection={closestCorners} onDragStart={onDragStart} onDragEnd={onDragEnd}>
-          <div className="board">
-            <PoolColumn data={data} lens={lens} onOpenScene={setOpenScene} />
-            {data.outline.map(({ chapter, scenes }, i) => (
-              <Column
-                key={chapter.id}
-                data={data}
-                chapter={chapter}
-                scenes={scenes}
-                lens={lens}
-                isFirst={i === 0}
-                onMove={(d) => moveChapter(i, d)}
-                onAddAfter={() => void addChapterAfter(i)}
-                onOpenScene={setOpenScene}
-                onOpenMarker={setOpenMarker}
-              />
-            ))}
-            <button className="add-column" onClick={() => void newChapter(data)}>
-              + Глава
-            </button>
-          </div>
-          <DragOverlay>{dragging && data.sceneById.get(dragging) ? <Card data={data} scene={data.sceneById.get(dragging)!} lens={lens} overlay /> : null}</DragOverlay>
+          {view === 'montage' ? (
+            <BoardMontage
+              key={data.project.id}
+              data={data}
+              dim={(scene) => dims(lens, scene, data)}
+              onOpenEvent={(id) => { setEventSceneId(id); setOpenScene(id) }}
+              renderChapter={renderChapter}
+              renderPool={() => (
+                <details className="montage-pool" open={storyEmpty(data)}>
+                  <summary>Пока без места <span className="small muted">{data.pool.scenes.length}</span></summary>
+                  <PoolColumn data={data} lens={lens} onOpenScene={setOpenScene} montage renderTouchScene={renderTouchScene} />
+                </details>
+              )}
+              onAddChapter={() => newChapter(data)}
+            />
+          ) : (
+            <div className="board">
+              <PoolColumn data={data} lens={lens} onOpenScene={setOpenScene} />
+              {data.outline.map(renderChapter)}
+              <button className="add-column" onClick={() => void newChapter(data)}>+ Глава</button>
+            </div>
+          )}
+          <DragOverlay>{dragging && data.sceneById.get(dragging) ? (
+            <Card data={data} scene={data.sceneById.get(dragging)!} lens={lens} montage={view === 'montage'} overlay />
+          ) : null}</DragOverlay>
         </DndContext>
       )}
 
@@ -336,7 +379,8 @@ export function BoardView({ data }: { data: ProjectData }) {
         <SceneSheet
           data={data}
           scene={sceneInSheet}
-          onClose={() => setOpenScene(null)}
+          onClose={() => { setOpenScene(null); setEventSceneId(null) }}
+          chronologyOpen={eventSceneId === sceneInSheet.id}
           onTransition={canPlanTransition(sceneInSheet.id) ? () => openTransition(sceneInSheet.id) : undefined}
         />
       )}
@@ -352,7 +396,10 @@ export function BoardView({ data }: { data: ProjectData }) {
 
 /** «+ Глава» at the end of the book. */
 function newChapter(data: ProjectData) {
-  return undoable('новая глава', () => createChapter(data.project.id, `Глава ${data.chapters.length + 1}`)).then(() => offerUndo('Глава добавлена'))
+  return undoable('новая глава', () => createChapter(data.project.id, `Глава ${data.chapters.length + 1}`)).then((chapter) => {
+    offerUndo('Глава добавлена')
+    return chapter
+  })
 }
 
 function Column({
@@ -361,6 +408,8 @@ function Column({
   scenes,
   lens,
   isFirst,
+  montage,
+  renderTouchScene,
   onMove,
   onAddAfter,
   onOpenScene,
@@ -371,6 +420,8 @@ function Column({
   scenes: Scene[]
   lens: Lens
   isFirst: boolean
+  montage: boolean
+  renderTouchScene?: (scene: Scene) => React.ReactNode
   onMove: (dir: -1 | 1) => void
   onAddAfter: () => void
   onOpenScene: (id: string) => void
@@ -388,7 +439,7 @@ function Column({
   // The untouched «Первая сцена» of a new story is not shown: it only stands in the way of planning.
   const shown = scenes.filter((s) => !isPlaceholder(s, data))
   // On phones chapters are a list; only the chapter you are in starts unfolded.
-  const [folded, setFolded] = useState(!hasCurrent && !isFirst)
+  const [folded, setFolded] = useState(!montage && !hasCurrent && !isFirst)
 
   const addScene = async () => {
     const title = draft.trim()
@@ -408,7 +459,7 @@ function Column({
   const edit = (label: string, changes: Partial<Chapter>) => void undoable(label, () => patch<Chapter>('chapters', chapter.id, changes))
 
   return (
-    <section ref={setNodeRef} className={`column ${isOver ? 'over' : ''} ${folded ? 'folded' : ''} ${locked ? 'locked' : ''}`}>
+    <section ref={setNodeRef} data-chapter-id={chapter.id} className={`column ${isOver ? 'over' : ''} ${folded ? 'folded' : ''} ${locked ? 'locked' : ''}`}>
       <header className="column-head">
         <div className="row" style={{ flexWrap: 'nowrap', gap: 6 }}>
           <button className="fold-btn" aria-label={folded ? 'Развернуть главу' : 'Свернуть главу'} onClick={() => setFolded(!folded)}>
@@ -493,9 +544,9 @@ function Column({
 
       <SortableContext items={shown.map((s) => s.id)} strategy={verticalListSortingStrategy}>
         <div className="cards">
-          {shown.map((s) => (
-            <SortableCard key={s.id} data={data} scene={s} lens={lens} locked={locked} onOpen={() => onOpenScene(s.id)} />
-          ))}
+          {shown.map(renderTouchScene ?? ((s) => (
+            <SortableCard key={s.id} data={data} scene={s} lens={lens} locked={locked} montage={montage} onOpen={() => onOpenScene(s.id)} />
+          )))}
           {lineMissing && <div className="gap-slot">нет сцен этой линии</div>}
           {!shown.length && !lineMissing && !locked && <EmptyChapterHint />}
         </div>
@@ -684,7 +735,13 @@ function MarkerLinks({ list, onOpen }: { list: Marker[]; onOpen: (id: string) =>
   )
 }
 
-function PoolColumn({ data, lens, onOpenScene }: { data: ProjectData; lens: Lens; onOpenScene: (id: string) => void }) {
+function PoolColumn({ data, lens, onOpenScene, montage, renderTouchScene }: {
+  data: ProjectData
+  lens: Lens
+  onOpenScene: (id: string) => void
+  montage?: boolean
+  renderTouchScene?: (scene: Scene) => React.ReactNode
+}) {
   const { setNodeRef, isOver } = useDroppable({ id: 'col:pool' })
   const [draft, setDraft] = useState('')
   const scenes = data.pool.scenes
@@ -698,15 +755,15 @@ function PoolColumn({ data, lens, onOpenScene }: { data: ProjectData; lens: Lens
   return (
     <section ref={setNodeRef} className={`column pool ${isOver ? 'over' : ''}`}>
       <header className="column-head">
-        <div className="column-title pool-title">Пока без места</div>
+        {!montage && <div className="column-title pool-title">Пока без места</div>}
         <div className="column-meta">{scenes.length ? `${formatScenes(scenes.length)} — перетащи в главу` : 'Идеи сцен, пока без главы'}</div>
         <ThreeParts data={data} />
       </header>
       <SortableContext items={scenes.map((s) => s.id)} strategy={verticalListSortingStrategy}>
         <div className="cards">
-          {scenes.map((s) => (
-            <SortableCard key={s.id} data={data} scene={s} lens={lens} onOpen={() => onOpenScene(s.id)} />
-          ))}
+          {scenes.map(renderTouchScene ?? ((s) => (
+            <SortableCard key={s.id} data={data} scene={s} lens={lens} montage={montage} onOpen={() => onOpenScene(s.id)} />
+          )))}
         </div>
       </SortableContext>
       <input
@@ -760,7 +817,7 @@ function MarkerPill({ data, marker, side, onOpen }: { data: ProjectData; marker:
   )
 }
 
-function SortableCard({ data, scene, lens, locked, onOpen }: { data: ProjectData; scene: Scene; lens: Lens; locked?: boolean; onOpen: () => void }) {
+function SortableCard({ data, scene, lens, locked, montage, onOpen }: { data: ProjectData; scene: Scene; lens: Lens; locked?: boolean; montage?: boolean; onOpen: () => void }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: scene.id, disabled: locked })
   return (
     <div
@@ -781,7 +838,7 @@ function SortableCard({ data, scene, lens, locked, onOpen }: { data: ProjectData
         listeners?.onKeyDown?.(e)
       }}
     >
-      <Card data={data} scene={scene} lens={lens} />
+      <Card data={data} scene={scene} lens={lens} montage={montage} />
     </div>
   )
 }
@@ -790,7 +847,7 @@ function SortableCard({ data, scene, lens, locked, onOpen }: { data: ProjectData
  * A scene on the board, kept quiet: its name and one line about it. Details (status, words, people,
  * the song) live in the scene sheet; the marker count only shows under «Показать: маячки».
  */
-function Card({ data, scene, lens, overlay }: { data: ProjectData; scene: Scene; lens: Lens; overlay?: boolean }) {
+function Card({ data, scene, lens, montage, overlay }: { data: ProjectData; scene: Scene; lens: Lens; montage?: boolean; overlay?: boolean }) {
   const lines = (scene.lineIds ?? []).map((id) => data.lineById.get(id)).filter(Boolean)
   const markers = data.markers.filter((m) => m.setupSceneId === scene.id || m.payoffSceneId === scene.id)
   const dim = dims(lens, scene, data)
@@ -798,7 +855,7 @@ function Card({ data, scene, lens, overlay }: { data: ProjectData; scene: Scene;
   const showMarkers = lens.kind === 'markers' && markers.length > 0
   return (
     <article className={`card-scene ${dim ? 'dim' : ''} ${overlay ? 'overlay' : ''} ${current ? 'current' : ''} ${scene.node ? 'node' : ''}`}>
-      {lines.length > 0 && (
+      {!montage && lines.length > 0 && (
         <div className="line-strip">
           {lines.map((l) => (
             <span key={l!.id} style={{ background: l!.color }} title={l!.name} />
@@ -809,6 +866,7 @@ function Card({ data, scene, lens, overlay }: { data: ProjectData; scene: Scene;
         {scene.node && <span className="ln-key" title="Ключевая сцена" />}
         {sceneName(data, scene)}
       </div>
+      {montage && <SceneBranchLabels data={data} scene={scene} />}
       {scene.goal ? <div className="card-goal">{scene.goal}</div> : scene.excerpt && <div className="card-excerpt">{scene.excerpt}</div>}
       {(current || showMarkers) && (
         <div className="card-foot">
@@ -1092,6 +1150,7 @@ function TimelineScene({
   data,
   scene,
   lens,
+  montage,
   onOpen,
   onEdit,
   onTransition,
@@ -1102,6 +1161,7 @@ function TimelineScene({
   data: ProjectData
   scene: Scene
   lens: Lens
+  montage?: boolean
   onOpen: () => void
   onEdit: () => void
   onTransition?: () => void
@@ -1115,10 +1175,11 @@ function TimelineScene({
   const sub = scene.goal || scene.excerpt
   return (
     <div className={`gesture-item ${actionsOpen ? 'actions-open' : ''}`}>
-      <SceneGestureButton className={`tl-scene ${dim ? 'dim' : ''} ${current ? 'current' : ''} ${scene.node ? 'node' : ''}`} onOpen={onOpen} onActions={onActions}>
+      <SceneGestureButton className={`tl-scene ${montage ? 'card-scene' : ''} ${dim ? 'dim' : ''} ${current ? 'current' : ''} ${scene.node ? 'node' : ''}`} onOpen={onOpen} onActions={onActions}>
         {scene.node ? <span className="ln-key" title="Ключевая сцена" /> : <span className="status-dot" style={{ background: statusOf(scene.status).color }} />}
         <span className="tl-text">
           <span className={`tl-name ${scene.title.trim() ? '' : 'untitled'}`}>{sceneName(data, scene)}</span>
+          {montage && <SceneBranchLabels data={data} scene={scene} />}
           {sub && <span className="tl-sub">{sub}</span>}
         </span>
         {markers.length > 0 && <span className="tl-mk">✦ {markers.length}</span>}

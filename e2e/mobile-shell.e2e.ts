@@ -1,6 +1,11 @@
 import { expect, test, type Page } from '@playwright/test'
 import { aliveRows, openChapterProgress, openWorkspaceTab, setChapterMaximum, startStory, waitTextInDb } from './helpers'
 
+// These scenarios exercise the existing board layout with its preference selected.
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('manuscript.boardView', 'columns'))
+})
+
 async function setKeyboardViewport(page: Page, open: boolean, offsetTop = 0) {
   await page.evaluate(({ open, offsetTop }) => {
     const viewport = window.visualViewport!

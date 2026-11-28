@@ -21,11 +21,11 @@ test('a new story opens a page you can type into, with typography', async ({ pag
   await expect(editor.locator('p').first()).toHaveText('— Привет… «Тест» — проверка')
 })
 
-test('a new author can start from scenes and sees the empty idea pool', async ({ page, isMobile }) => {
+test('a new author can start in Montage and sees the empty idea pool', async ({ page }) => {
   await page.goto('/')
   await page.getByRole('button', { name: 'Начать историю' }).click()
   await expect(page.getByRole('button', { name: 'Писать главу' })).toBeVisible()
   await page.getByRole('button', { name: 'Разложить по сценам' }).click()
-  await expect(page.locator('.board, .timeline')).toBeVisible()
-  if (isMobile) await expect(page.getByText('Идеи сцен', { exact: true })).toBeVisible()
+  await expect(page.getByRole('region', { name: 'Монтажная' })).toBeVisible()
+  await expect(page.getByText('Пока без места', { exact: false }).first()).toBeVisible()
 })

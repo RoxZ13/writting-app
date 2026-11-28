@@ -23,7 +23,7 @@ describe('new edition', () => {
     const ch = await createChapter(p.id, 'Часть 1')
     const line = await createLine(p.id, 'Том')
     const para = (t: string) => ({ type: 'paragraph', content: [{ type: 'text', text: t }] })
-    const a = await createScene(p.id, ch.id, 'Бал', { goal: 'встреча', lineIds: [line.id], beats: [{ id: 'b', text: 'танец', done: true }] }, { type: 'doc', content: [para('Музыка гремела.')] }, 2)
+    const a = await createScene(p.id, ch.id, 'Бал', { goal: 'встреча', lineIds: [line.id], eventMoment: { id: 'ball', order: 2 }, beats: [{ id: 'b', text: 'танец', done: true }] }, { type: 'doc', content: [para('Музыка гремела.')] }, 2)
     await createMarker(p.id, { title: 'кольцо', setupSceneId: a.id, setupChapterId: ch.id })
     await patch<Scene>('scenes', a.id, { wordCount: 2 })
 
@@ -36,6 +36,7 @@ describe('new edition', () => {
     expect(ball.goal).toBe('встреча')
     expect(ball.beats[0]).toMatchObject({ text: 'танец', done: false })
     expect(ball.lineIds).toEqual([lines[0].id])
+    expect(ball.eventMoment).toEqual({ id: 'ball', order: 2 })
     expect(ball.wordCount).toBe(0)
     expect(JSON.stringify((await db.texts.get(ball.id))!.content)).not.toContain('Музыка')
     const old = await db.snapshots.get(ball.rewriteFrom!)

@@ -1,6 +1,11 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { aliveRows, openWorkspaceTab as openTab, startStory, waitSaveTick } from './helpers'
 
+// These scenarios also cover the existing layout as an explicit preference.
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('manuscript.boardView', 'columns'))
+})
+
 async function hold(locator: Locator) {
   await locator.dispatchEvent('pointerdown', { pointerType: 'touch', clientX: 180, clientY: 300 })
   await locator.page().waitForTimeout(480)

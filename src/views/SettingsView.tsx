@@ -120,6 +120,7 @@ export function SettingsView({ sync, showVersions }: { sync: SyncStatus; showVer
           <div className="seg">
             {(
               [
+                ['montage', 'Монтажная'],
                 ['columns', 'Главы колонками'],
                 ['line', 'Сюжетные линии'],
               ] as [BoardLayout, string][]

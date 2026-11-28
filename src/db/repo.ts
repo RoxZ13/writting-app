@@ -17,6 +17,7 @@ import {
 import { docParagraphs, docCharCount, docWordCount, emptyDoc } from '../lib/text'
 import { isEpigraph, makeExcerpt } from '../lib/importer'
 import { nextRevision } from '../lib/revision'
+import { betweenMoments, chronologyOf, eventMomentOf, type EventPlacement } from '../lib/chronology'
 
 /**
  * Observer of writes, installed by lib/undo.ts only while a board action runs. It gets the row as it was
@@ -226,6 +227,75 @@ export async function createSceneTransition(projectId: string, fromId: string, t
       await reorderScenes(chapter.id, ids)
     }
     return transition
+  })
+}
+
+/** Change story time without moving a scene in the manuscript. */
+export async function placeSceneEvent(sceneId: string, placement: EventPlacement): Promise<'changed' | 'unchanged' | 'unavailable'> {
+  return atomic(['scenes'], async () => {
+    const scene = await db.scenes.get(sceneId)
+    if (!scene || scene.deleted) return 'unavailable'
+    if (placement.position === 'unset') {
+      if (scene.eventMoment === undefined) return 'unchanged'
+      await patch<Scene>('scenes', scene.id, { eventMoment: undefined })
+      return 'changed'
+    }
+
+    const siblings = alive(await db.scenes.where('projectId').equals(scene.projectId).toArray())
+    const { moments } = chronologyOf(siblings.filter((item) => item.id !== scene.id))
+    let at = 0
+    if ('anchorId' in placement) {
+      const index = moments.findIndex((moment) => moment.scenes.some((item) => item.id === placement.anchorId))
+      if (index < 0) return 'unavailable'
+      if (placement.position === 'together') {
+        const { id, order, label } = moments[index]
+        if (id === eventMomentOf(scene)?.id) return 'unchanged'
+        await patch<Scene>('scenes', scene.id, { eventMoment: { id, order, label } })
+        return 'changed'
+      }
+      at = index + (placement.position === 'after' ? 1 : 0)
+    }
+    const current = eventMomentOf(scene)
+    const ownMoment = current && !moments.some((moment) => moment.id === current.id) ? current : undefined
+    const before = moments[at - 1]?.order
+    const after = moments[at]?.order
+    if (ownMoment && (before === undefined || before < ownMoment.order) && (after === undefined || ownMoment.order < after)) {
+      return 'unchanged'
+    }
+    const id = ownMoment?.id ?? uid()
+    const label = ownMoment?.label
+    const rank = betweenMoments(before, after)
+    if (rank !== undefined) {
+      await patch<Scene>('scenes', scene.id, { eventMoment: { id, order: rank, label } })
+    } else {
+      // Extreme ranks or repeated insertions in one gap can exhaust floating-point precision.
+      moments.splice(at, 0, { id, order: 0, label, scenes: [scene] })
+      for (const [index, moment] of moments.entries()) {
+        for (const item of moment.scenes) {
+          if (item.eventMoment?.id !== moment.id || item.eventMoment?.order !== index) {
+            await patch<Scene>('scenes', item.id, { eventMoment: { id: moment.id, order: index, label: moment.label } })
+          }
+        }
+      }
+    }
+    return 'changed'
+  })
+}
+
+/** A title belongs to a moment, including all the simultaneous scenes in it. */
+export async function renameSceneMoment(sceneId: string, momentId: string, name: string) {
+  return atomic(['scenes'], async () => {
+    const scene = await db.scenes.get(sceneId)
+    if (!scene || scene.deleted || eventMomentOf(scene)?.id !== momentId) return false
+    const label = name.trim() || undefined
+    const scenes = alive(await db.scenes.where('projectId').equals(scene.projectId).toArray())
+    for (const item of scenes) {
+      const moment = eventMomentOf(item)
+      if (moment?.id === momentId && moment.label !== label) {
+        await patch<Scene>('scenes', item.id, { eventMoment: { ...moment, label } })
+      }
+    }
+    return true
   })
 }
 
@@ -549,6 +619,7 @@ export async function mergeSceneIntoPrevious(sceneId: string): Promise<string | 
       wordCount,
       charCount: (prev.charCount ?? 0) + (scene.charCount ?? 0),
       beats: [...prev.beats, ...scene.beats],
+      eventMoment: eventMomentOf(prev) ?? eventMomentOf(scene),
       lineIds: [...new Set([...(prev.lineIds ?? []), ...(scene.lineIds ?? [])])],
       characterIds: [...new Set([...(prev.characterIds ?? []), ...(scene.characterIds ?? [])])],
     })

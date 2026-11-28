@@ -117,6 +117,7 @@ async function writeEdition(projectId: string): Promise<{ projectId: string; fir
       lineIds: map(s.lineIds),
       characterIds: map(s.characterIds),
       heat: s.heat,
+      eventMoment: s.eventMoment,
       rewriteFrom,
       updatedAt: 0,
     }

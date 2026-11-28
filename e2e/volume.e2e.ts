@@ -17,6 +17,11 @@ import {
 } from './volume-helpers'
 import { openWorkspaceTab } from './helpers'
 
+// These scenarios exercise the existing board layout with its preference selected.
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('manuscript.boardView', 'columns'))
+})
+
 /**
  * Real-volume checks: a Ficbook-style export of ~110 scenes / ~124k words goes in through the welcome
  * screen, comes out as Word and goes back in; then a 300-scene book is timed (numbers only, no thresholds).

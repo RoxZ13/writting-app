@@ -6,6 +6,11 @@ import { expect, test, type Page } from '@playwright/test'
 import { openWorkspaceTab, startStory } from './helpers'
 import { asFile, smallBook } from './volume-helpers'
 
+// These scenarios also cover the existing layout as an explicit preference.
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('manuscript.boardView', 'columns'))
+})
+
 /**
  * Accessibility evidence: axe on every main screen (desktop and phone), plus keyboard-only checks.
  * Every screen's full list of violations goes to a JSONL file (AXE_OUT) that audit/axe.md is built from.
