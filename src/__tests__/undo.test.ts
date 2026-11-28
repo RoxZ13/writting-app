@@ -1,8 +1,8 @@
 import 'fake-indexeddb/auto'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { ManuscriptDB, useDatabase, db } from '../db/db'
-import { alive, createChapter, createLine, createScene, mergeIntoPrevious, mergeSceneIntoPrevious, moveScene, patch, save } from '../db/repo'
-import type { Scene } from '../db/db'
+import { alive, createChapter, createLine, createProject, createScene, createSceneTransition, mergeIntoPrevious, mergeSceneIntoPrevious, moveScene, patch, save } from '../db/repo'
+import type { Chapter, Scene } from '../db/db'
 import { canRedo, canUndo, clearHistory, once, redo, undo, undoable } from '../lib/undo'
 
 let n = 0
@@ -21,6 +21,40 @@ describe('board undo', () => {
     const s2 = await createScene('p', a.id, 'два')
     return { a, b, s1, s2 }
   }
+
+  it('inserts a transition in reading order and undoes its card, text and position together', async () => {
+    const project = await createProject('История')
+    const first = (await db.scenes.where('projectId').equals(project.id).first())!
+    const second = await createScene(project.id, first.chapterId, 'Побег')
+    const order = async () => alive(await db.scenes.where('chapterId').equals(first.chapterId).toArray())
+      .sort((a, b) => a.order - b.order).map((scene) => scene.id)
+
+    const created = await undoable('переход', () => createSceneTransition(project.id, first.id, second.id, 'Свидетель признаётся', true))
+    expect(await order()).toEqual([first.id, created.id, second.id])
+    expect(await db.texts.get(created.id)).toMatchObject({ wordCount: 0, projectId: project.id })
+    expect(await undo()).toBe(true)
+    expect(await order()).toEqual([first.id, second.id])
+    expect(await db.texts.get(created.id)).toMatchObject({ deleted: true })
+    expect(await redo()).toBe(true)
+    expect(await order()).toEqual([first.id, created.id, second.id])
+    expect((await db.texts.get(created.id))?.deleted).toBeFalsy()
+  })
+
+  it('keeps locked chapters and shared moments intact when creating a transition', async () => {
+    const project = await createProject('История')
+    const first = (await db.scenes.where('projectId').equals(project.id).first())!
+    const second = await createScene(project.id, first.chapterId, 'Побег', { together: true })
+    const create = (insert: boolean) => createSceneTransition(project.id, first.id, second.id, 'Свидетель признаётся', insert)
+
+    await expect(create(true)).rejects.toThrow('Здесь больше нельзя вставить сцену')
+    await patch<Scene>('scenes', second.id, { together: undefined })
+    await patch<Chapter>('chapters', first.chapterId, { locked: true })
+    await expect(create(true)).rejects.toThrow('Здесь больше нельзя вставить сцену')
+    expect(alive(await db.scenes.toArray())).toHaveLength(2)
+    const unplaced = await create(false)
+    expect(await db.chapters.get(unplaced.chapterId)).toMatchObject({ pool: true })
+    expect(unplaced.goal).toContain('Между «Первая сцена» и «Побег»')
+  })
 
   it('undo puts a moved scene back, redo moves it again', async () => {
     const { a, b, s1, s2 } = await twoChapters()

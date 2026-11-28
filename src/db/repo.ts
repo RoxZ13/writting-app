@@ -188,6 +188,47 @@ export async function createScene(
   })
 }
 
+/** Inserting before a shared moment would separate it from the preceding scene. */
+export function canInsertSceneTransition(from: Scene, to: Scene, chapter: Chapter | undefined): boolean {
+  return !!chapter && !chapter.deleted && !chapter.pool && !chapter.locked
+    && from.chapterId === chapter.id && to.chapterId === chapter.id && from.order < to.order && !to.together
+}
+
+class SceneTransitionError extends Error {
+  override name = 'SceneTransitionError'
+}
+
+export async function createSceneTransition(projectId: string, fromId: string, toId: string, description: string, insert: boolean) {
+  const text = description.trim()
+  return atomic(['projects', 'chapters', 'scenes', 'texts'], async () => {
+    const [project, from, to] = await Promise.all([db.projects.get(projectId), db.scenes.get(fromId), db.scenes.get(toId)])
+    if (!project || project.deleted || !from || from.deleted || !to || to.deleted || fromId === toId
+      || from.projectId !== projectId || to.projectId !== projectId || !text) {
+      throw new SceneTransitionError('Одна из сцен изменилась или исчезла. Открой переход заново.')
+    }
+    const chapter = insert ? await db.chapters.get(to.chapterId) : await ensurePool(projectId)
+    if (!chapter || (insert && !canInsertSceneTransition(from, to, chapter))) {
+      throw new SceneTransitionError('Здесь больше нельзя вставить сцену. Сними отметку «Поставить перед второй сценой» или открой переход заново.')
+    }
+    const firstLine = text.split('\n', 1)[0].trim()
+    const letters = Array.from(firstLine)
+    const title = letters.length > 80 ? letters.slice(0, 79).join('') + '…' : firstLine
+    const context = `Между «${from.title.trim() || 'без названия'}» и «${to.title.trim() || 'без названия'}».`
+    const goal = [text === title ? '' : text, insert ? '' : context].filter(Boolean).join('\n\n')
+    const lineIds = (from.lineIds ?? []).filter((id) => to.lineIds?.includes(id))
+    const transition = await createScene(projectId, chapter.id, title, { goal, lineIds })
+    if (insert) {
+      const ids = alive(await db.scenes.where('chapterId').equals(chapter.id).toArray())
+        .filter((scene) => scene.id !== transition.id)
+        .sort((a, b) => a.order - b.order)
+        .map((scene) => scene.id)
+      ids.splice(ids.indexOf(to.id), 0, transition.id)
+      await reorderScenes(chapter.id, ids)
+    }
+    return transition
+  })
+}
+
 /** Remove a scene as one domain action: its text disappears, and no live record keeps pointing at it. */
 export async function deleteScene(sceneId: string) {
   return atomic(['projects', 'scenes', 'texts', 'markers', 'notes'], async () => {

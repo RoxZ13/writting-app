@@ -12,7 +12,7 @@ import { RefChips } from './Refs'
 import { Icon } from './Icon'
 
 /** Quick edit of a scene from the board: what happens, lines, people, markers. No editor needed. */
-export function SceneSheet({ data, scene, onClose }: { data: ProjectData; scene: Scene; onClose: () => void }) {
+export function SceneSheet({ data, scene, onClose, onTransition }: { data: ProjectData; scene: Scene; onClose: () => void; onTransition?: () => void }) {
   const sheetRef = useRef<HTMLDivElement>(null)
   useModal(sheetRef)
   const [title, setTitle] = useState(scene.title)
@@ -149,6 +149,7 @@ export function SceneSheet({ data, scene, onClose }: { data: ProjectData; scene:
           <div className="stack" style={{ gap: 12, marginTop: 12 }}>
             {!phone && where}
             {phone && plotControls}
+            {onTransition && <button className="btn" onClick={onTransition}>Придумать переход</button>}
             <button
               className="btn"
               onClick={() =>

@@ -34,6 +34,7 @@ import {
 import { MarkerCard } from '../components/MarkerCard'
 import { Essence } from '../components/Plot'
 import { SceneSheet } from '../components/SceneSheet'
+import { SceneTransition } from '../components/SceneTransition'
 import { GestureActionButton, SceneActions, SceneGestureButton } from '../components/SceneActions'
 import { StoryLine } from '../components/StoryLine'
 import { HeroBranches } from '../components/HeroBranches'
@@ -83,6 +84,16 @@ export function BoardView({ data }: { data: ProjectData }) {
     )
   }, [phone])
   const [openScene, setOpenScene] = useState<string | null>(null)
+  const [transitionFrom, setTransitionFrom] = useState<string | null>(null)
+  const sceneInSheet = openScene ? data.sceneById.get(openScene) : undefined
+  const sourceScene = transitionFrom ? data.sceneById.get(transitionFrom) : undefined
+  const transitionCandidates = [...data.scenes, ...data.pool.scenes].filter((scene) => !isPlaceholder(scene, data))
+  const canPlanTransition = (id: string) => transitionCandidates.length > 1
+    || (transitionCandidates.length === 1 && transitionCandidates[0].id !== id)
+  const openTransition = (id: string) => {
+    setOpenScene(null)
+    setTransitionFrom(id)
+  }
   const [openMarker, setOpenMarker] = useState<string | null>(null)
   const [dragging, setDragging] = useState<string | null>(null)
   const sensors = useSensors(
@@ -282,7 +293,7 @@ export function BoardView({ data }: { data: ProjectData }) {
       {lens.kind === 'line' && data.lineById.get(lens.id) && <LineNote data={data} lineId={lens.id} onGone={() => setLens({ kind: 'all' })} />}
 
       {phone ? (
-        <Timeline data={data} lens={lens} onOpenScene={setOpenScene} onOpenMarker={setOpenMarker} />
+        <Timeline data={data} lens={lens} onOpenScene={setOpenScene} onOpenMarker={setOpenMarker} transitionAction={(id) => canPlanTransition(id) ? () => openTransition(id) : undefined} />
       ) : view === 'line' ? (
         <StoryLine
           data={data}
@@ -321,9 +332,15 @@ export function BoardView({ data }: { data: ProjectData }) {
         </DndContext>
       )}
 
-      {openScene && data.sceneById.get(openScene) && (
-        <SceneSheet data={data} scene={data.sceneById.get(openScene)!} onClose={() => setOpenScene(null)} />
+      {sceneInSheet && (
+        <SceneSheet
+          data={data}
+          scene={sceneInSheet}
+          onClose={() => setOpenScene(null)}
+          onTransition={canPlanTransition(sceneInSheet.id) ? () => openTransition(sceneInSheet.id) : undefined}
+        />
       )}
+      {sourceScene && <SceneTransition data={data} from={sourceScene} onClose={() => setTransitionFrom(null)} />}
       {openMarker && data.markers.find((m) => m.id === openMarker) && (
         <Modal onClose={() => setOpenMarker(null)} label="Маячок">
           <MarkerCard data={data} marker={data.markers.find((m) => m.id === openMarker)!} open />
@@ -840,11 +857,13 @@ function Timeline({
   lens,
   onOpenScene,
   onOpenMarker,
+  transitionAction,
 }: {
   data: ProjectData
   lens: Lens
   onOpenScene: (id: string) => void
   onOpenMarker: (id: string) => void
+  transitionAction: (id: string) => (() => void) | undefined
 }) {
   const here = data.project.lastSceneId ? data.sceneById.get(data.project.lastSceneId)?.chapterId : undefined
   // In a story with no text yet, «Пока без места» is the way in, so it starts open.
@@ -880,6 +899,7 @@ function Timeline({
                 lens={lens}
                 onOpen={() => go({ view: 'text', sceneId: s.id })}
                 onEdit={() => onOpenScene(s.id)}
+                onTransition={transitionAction(s.id)}
                 actionsOpen={sceneActions === s.id}
                 onActions={() => setSceneActions((id) => id === s.id ? null : s.id)}
                 onCloseActions={() => setSceneActions(null)}
@@ -928,6 +948,7 @@ function Timeline({
                 chapter={chapter}
                 scenes={scenes}
                 singleScene={singleScene}
+                onTransition={singleScene && transitionAction(singleScene.id)}
                 onOpenScene={onOpenScene}
                 onClose={() => setChapterActions(null)}
               />
@@ -945,6 +966,7 @@ function Timeline({
                       lens={lens}
                       onOpen={() => go({ view: 'text', sceneId: s.id })}
                       onEdit={() => onOpenScene(s.id)}
+                      onTransition={transitionAction(s.id)}
                       actionsOpen={sceneActions === s.id}
                       onActions={() => setSceneActions((id) => id === s.id ? null : s.id)}
                       onCloseActions={() => setSceneActions(null)}
@@ -979,6 +1001,7 @@ function TimelineChapterActions({
   chapter,
   scenes,
   singleScene,
+  onTransition,
   onOpenScene,
   onClose,
 }: {
@@ -986,6 +1009,7 @@ function TimelineChapterActions({
   chapter: Chapter
   scenes: Scene[]
   singleScene?: Scene
+  onTransition?: () => void
   onOpenScene: (id: string) => void
   onClose: () => void
 }) {
@@ -1020,6 +1044,7 @@ function TimelineChapterActions({
       </div>
       <div className="chapter-action-grid">
         {singleScene && <button className="btn" onClick={() => { onClose(); onOpenScene(singleScene.id) }}>Карточка текста</button>}
+        {onTransition && <button className="btn" onClick={() => { onClose(); onTransition() }}>Придумать переход</button>}
         {!chapter.locked && <button className="btn" onClick={() => void addSceneHere()}>+ Сцена в этой главе</button>}
         <button
           className="btn"
@@ -1069,6 +1094,7 @@ function TimelineScene({
   lens,
   onOpen,
   onEdit,
+  onTransition,
   actionsOpen,
   onActions,
   onCloseActions,
@@ -1078,6 +1104,7 @@ function TimelineScene({
   lens: Lens
   onOpen: () => void
   onEdit: () => void
+  onTransition?: () => void
   actionsOpen: boolean
   onActions: () => void
   onCloseActions: () => void
@@ -1097,7 +1124,7 @@ function TimelineScene({
         {markers.length > 0 && <span className="tl-mk">✦ {markers.length}</span>}
         {current && !storyEmpty(data) && <span className="here">ты здесь</span>}
       </SceneGestureButton>
-      {actionsOpen && <SceneActions data={data} scene={scene} onClose={onCloseActions} onEdit={onEdit} />}
+      {actionsOpen && <SceneActions data={data} scene={scene} onClose={onCloseActions} onEdit={onEdit} onTransition={onTransition} />}
     </div>
   )
 }

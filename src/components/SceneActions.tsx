@@ -115,7 +115,7 @@ export function SceneGestureButton(props: Omit<Parameters<typeof GestureActionBu
 }
 
 /** Contextual actions stay next to their scene, so the author never loses what is being changed. */
-export function SceneActions({ data, scene, onClose, onEdit }: { data: ProjectData; scene: Scene; onClose: () => void; onEdit?: () => void }) {
+export function SceneActions({ data, scene, onClose, onEdit, onTransition }: { data: ProjectData; scene: Scene; onClose: () => void; onEdit?: () => void; onTransition?: () => void }) {
   const [moving, setMoving] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [deleting, setDeleting] = useState(false)
@@ -145,6 +145,7 @@ export function SceneActions({ data, scene, onClose, onEdit }: { data: ProjectDa
       </div>
       <div className="scene-action-list">
         {onEdit && <button onClick={() => { onClose(); onEdit() }}>Карточка сцены</button>}
+        {onTransition && <button onClick={() => { onClose(); onTransition() }}>Придумать переход</button>}
         {locked ? (
           <div className="scene-action-note">Глава зафиксирована: перемещение отключено.</div>
         ) : (
