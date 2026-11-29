@@ -158,6 +158,8 @@ export interface Character extends Base {
   role?: 'main' | 'supporting' | 'episodic'
   /** Free-form notes: who they are, what they want, what they hide. */
   about: string
+  appearance?: string
+  portrait?: string
   order: number
   /** Other names the text uses: «Реддл, Лорд». Found in the text like the main name. */
   aliases?: string

@@ -5,6 +5,7 @@ import type { Chapter, Scene } from '../db/db'
 import { chronologyOf, momentLabel } from '../lib/chronology'
 import { isPlaceholder, sceneName, type ProjectData } from '../lib/hooks'
 import { Icon } from './Icon'
+import { SceneActions, SceneGestureButton } from './SceneActions'
 
 const WINDOW = 3
 const MAX_OVERVIEW_COLUMNS = 24
@@ -30,17 +31,18 @@ export function SceneBranchLabels({ data, scene }: { data: ProjectData; scene: S
   )
 }
 
-function EventCard({ data, scene, dim, touch, onOpen }: { data: ProjectData; scene: Scene; dim: boolean; touch: boolean; onOpen: () => void }) {
+function EventCard({ data, scene, dim, touch, onOpen, onActions, actionsOpen }: { data: ProjectData; scene: Scene; dim: boolean; touch: boolean; onOpen: () => void; onActions: () => void; actionsOpen: boolean }) {
   const { attributes, listeners, setNodeRef, isDragging } = useDraggable({ id: `event:${scene.id}`, disabled: touch })
-  return (
-    <button type="button" ref={setNodeRef} {...(!touch ? attributes : {})} {...listeners}
-      aria-disabled={undefined} className={`montage-event-card ${dim ? 'montage-dim' : ''} ${!touch ? 'montage-event-draggable' : ''}`}
-      style={isDragging ? { opacity: .35 } : undefined} onClick={onOpen}>
-      <strong>{sceneName(data, scene)}</strong>
-      <span className="small muted">{data.chapterById.get(scene.chapterId)?.title ?? 'Пока без места'}</span>
-      <SceneBranchLabels data={data} scene={scene} />
-    </button>
-  )
+  const className = `montage-event-card ${dim ? 'montage-dim' : ''}`
+  const content = <>
+    <span className="montage-event-chapter small muted"><Icon name="note" size={14} /><span>{data.chapterById.get(scene.chapterId)?.title ?? 'Пока без места'}</span></span>
+    <strong>{sceneName(data, scene)}</strong>
+    <SceneBranchLabels data={data} scene={scene} />
+  </>
+  return touch
+    ? <SceneGestureButton className={className} ariaExpanded={actionsOpen} onOpen={onOpen} onActions={onActions}>{content}</SceneGestureButton>
+    : <button type="button" ref={setNodeRef} {...attributes} {...listeners} aria-disabled={undefined}
+        className={`${className} montage-event-draggable`} style={isDragging ? { opacity: .35 } : undefined} onClick={onOpen}>{content}</button>
 }
 
 export function BoardMontage({
@@ -72,6 +74,7 @@ export function BoardMontage({
     }
   })
   const [eventFocus, setEventFocus] = useState('')
+  const [selectedEvent, setSelectedEvent] = useState<string>()
   useEffect(() => { if (chapterDestination) setChapterFocus(chapterDestination.id) }, [chapterDestination])
   useEffect(() => {
     if (!touch || !chapterFocus) return
@@ -113,7 +116,16 @@ export function BoardMontage({
   const placeName = chronological ? 'Момент' : 'Глава'
   const progress = `${chronological ? 'Моменты' : 'Главы'} ${end === start + 1 ? end : `${start + 1}–${end}`} из ${groups.length}`
 
-  const eventCard = (scene: Scene) => <EventCard key={scene.id} data={data} scene={scene} dim={dim(scene)} touch={touch} onOpen={() => onOpenEvent(scene.id)} />
+  const eventCard = (scene: Scene) => {
+    const openEvent = () => { setSelectedEvent(undefined); onOpenEvent(scene.id) }
+    const card = <EventCard key={scene.id} data={data} scene={scene} dim={dim(scene)} touch={touch} actionsOpen={selectedEvent === scene.id}
+      onOpen={openEvent} onActions={() => setSelectedEvent(scene.id)} />
+    if (!touch) return card
+    return <div key={scene.id} className={`gesture-item ${selectedEvent === scene.id ? 'actions-open' : ''}`}>
+      {card}
+      {selectedEvent === scene.id && <SceneActions data={data} scene={scene} onEdit={openEvent} onClose={() => setSelectedEvent(undefined)} />}
+    </div>
+  }
   const columnsStyle = { '--montage-visible': visible.length } as CSSProperties
 
   return (

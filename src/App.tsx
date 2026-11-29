@@ -7,7 +7,7 @@ import { writingScene, useProjectData, useProjects, type ProjectData } from './l
 import { recountChars, recountWords, tidyImportedScenes } from './db/repo'
 import { go, useRoute, type Route } from './lib/router'
 import { getCurrentProjectId, hotkey, returnFocus, session, setCurrentProjectId } from './lib/session'
-import { toast, Toaster } from './lib/ui'
+import { Modal, toast, Toaster } from './lib/ui'
 import { Icon } from './components/Icon'
 import { QuickCapture } from './components/QuickCapture'
 import { FocusDone } from './components/Focus'
@@ -315,6 +315,7 @@ export function App() {
 }
 
 function AppHeader({ data, route, sceneId, safety, onSearch }: { data: ProjectData; route: Route; sceneId?: string; safety: DataSafetyStatus; onSearch: () => void }) {
+  const [syncDetails, setSyncDetails] = useState(false)
   const scene = sceneId ? data.sceneById.get(sceneId) : undefined
   const chapterTitle = scene && data.chapterById.get(scene.chapterId)?.title
   const inbox = data.notes.filter((n) => !n.archived && !n.sceneId && !n.used && !n.chapterIds?.some((id) => data.chapterIndex.has(id)) && !n.characterIds?.length).length
@@ -343,15 +344,23 @@ function AppHeader({ data, route, sceneId, safety, onSearch }: { data: ProjectDa
             data-state={safety.state}
             title={safety.title}
             aria-label={`${safety.label}. ${safety.title}`}
-            onClick={() => go({ view: 'settings', versions: safety.state === 'conflict' })}
+            onClick={() => safety.state === 'conflict' ? go({ view: 'settings', versions: true }) : setSyncDetails(true)}
           >
-            <span className="sync-dot" data-state={safety.state} />
+            <Icon name={safety.state === 'local' ? 'device' : 'cloud'} size={17} />
             <span className="data-safety-label">{safety.label}</span>
           </button>
         </div>
         <WorkspaceTabs className="tabs tabs-desktop" route={route} inbox={inbox} onSearch={onSearch} />
       </header>
       <WorkspaceTabs className="tabs tabs-mobile" route={route} inbox={inbox} onSearch={onSearch} mobile />
+      {syncDetails && <Modal label="Синхронизация" className="sync-details stack" onClose={() => setSyncDetails(false)}>
+        <h2>{safety.label}</h2>
+        <p>{safety.title}</p>
+        <div className="row">
+          <button className="btn ghost" onClick={() => { setSyncDetails(false); go({ view: 'settings' }) }}>Настройки</button>
+          <button className="btn" onClick={() => setSyncDetails(false)}>Готово</button>
+        </div>
+      </Modal>}
     </>
   )
 }

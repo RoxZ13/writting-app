@@ -6,7 +6,8 @@ import type { Character, Note } from '../db/db'
 import { createNote, findOrCreateCharacter, mergeCharacters, patch, remove } from '../db/repo'
 import type { ProjectData } from '../lib/hooks'
 import { go } from '../lib/router'
-import { InlineEdit, toast } from '../lib/ui'
+import { FilePick, InlineEdit, toast } from '../lib/ui'
+import { imageToCover } from '../lib/cover'
 import { WorldNav } from './LoreView'
 import { ColorDot } from '../components/ColorDot'
 import { useWhereFound, WhereFound } from '../components/WhereFound'
@@ -111,7 +112,9 @@ const ROLE_LABELS: Record<NonNullable<Character['role']>, string> = {
 function HeroRow({ character, active, onOpen }: { character: Character; active: boolean; onOpen: () => void }) {
   return (
     <button className={`hero-row ${active ? 'active' : ''}`} aria-pressed={active} onClick={onOpen}>
-      <span className="hero-row-color" style={{ background: character.color }} />
+      <span className="hero-row-avatar" style={{ background: character.color }} aria-hidden="true">
+        {character.portrait ? <img src={character.portrait} alt="" loading="lazy" /> : character.name.trim()[0]?.toUpperCase()}
+      </span>
       <span className="hero-row-main">
         <span className="hero-row-title"><strong>{character.name}</strong>{character.role && <span>{ROLE_LABELS[character.role]}</span>}</span>
       </span>
@@ -122,10 +125,22 @@ function HeroRow({ character, active, onOpen }: { character: Character; active: 
 
 function Person({ data, c, found, onDeleted }: { data: ProjectData; c: Character; found?: Found[]; onDeleted?: () => void }) {
   const [quote, setQuote] = useState('')
+  const [savingPortrait, setSavingPortrait] = useState(false)
   const line = data.lines.find((l) => l.name === c.name)
   const lines = data.notes.filter((n) => (n.kind === 'quote' || n.kind === 'dialogue') && n.characterIds?.includes(c.id) && !n.archived)
   const details = data.notes.filter((n) => n.kind === 'note' && n.characterIds?.includes(c.id) && !n.archived)
   const set = (changes: Partial<Character>) => void patch<Character>('characters', c.id, changes)
+  const updatePortrait = async (file?: File) => {
+    setSavingPortrait(true)
+    try {
+      const portrait = file ? await imageToCover(file, 360) : undefined
+      await patch<Character>('characters', c.id, { portrait })
+    } catch {
+      toast('Не удалось сохранить портрет. Попробуй JPG или PNG.')
+    } finally {
+      setSavingPortrait(false)
+    }
+  }
   // Scenes and quotes stay; they just no longer name this hero.
   const delHero = async () => {
     if (!confirm(`Удалить героя «${c.name}»? Сцены и цитаты останутся, с них снимется отметка.`)) return
@@ -144,7 +159,7 @@ function Person({ data, c, found, onDeleted }: { data: ProjectData; c: Character
           label={c.name}
           onChange={(color) => set({ color })}
         >
-          {c.name.trim()[0]?.toUpperCase()}
+          {c.portrait ? <img src={c.portrait} alt="" /> : c.name.trim()[0]?.toUpperCase()}
         </ColorDot>
         <div className="hero-identity-main">
           <InlineEdit className="person-name" label="Имя героя" value={c.name} onSave={(name) => set({ name })} />
@@ -164,6 +179,17 @@ function Person({ data, c, found, onDeleted }: { data: ProjectData; c: Character
           onSave={(about) => set({ about })}
         />
       </div>
+      <section className="hero-appearance" aria-label="Внешность">
+        <span className="hero-section-label">Внешность</span>
+        <InlineEdit multiline className="hero-appearance-text" label="Описание внешности" placeholder="Внешность, одежда, приметы…"
+          value={c.appearance ?? ''} onSave={(appearance) => set({ appearance: appearance.trim() || undefined })} />
+        <div className="row hero-portrait-actions">
+          <FilePick className="btn sm" accept="image/*" disabled={savingPortrait} onFile={(file) => void updatePortrait(file)}>
+            {c.portrait ? 'Заменить портрет' : 'Добавить портрет'}
+          </FilePick>
+          {c.portrait && <button className="btn ghost sm" disabled={savingPortrait} onClick={() => void updatePortrait()}>Убрать портрет</button>}
+        </div>
+      </section>
       <section className="hero-in-story">
         <div className="hero-section-label">В истории</div>
         {line && <div className="hero-story-facts" style={{ color: line.color }}>● линия «{line.name}»</div>}

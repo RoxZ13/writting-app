@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react'
 import type { Chapter, Note, Scene } from '../db/db'
 import { createNote, patch } from '../db/repo'
-import type { ProjectData } from '../lib/hooks'
+import { sceneName, type ProjectData } from '../lib/hooks'
 import { go } from '../lib/router'
 import { Modal, toast } from '../lib/ui'
 
@@ -15,6 +15,28 @@ export function chapterNotes(data: ProjectData, chapterId: string) {
 
 export function chapterPreview(chapter: Chapter, scenes: Scene[]) {
   return chapter.goal.trim() || scenes.find((scene) => scene.excerpt?.trim())?.excerpt?.trim() || scenes.find((scene) => scene.goal.trim())?.goal.trim() || ''
+}
+
+function chapterContext(data: ProjectData, chapter: Chapter, scenes: Scene[]) {
+  const opening = scenes.find((scene) => scene.excerpt?.trim())
+  const planned = scenes.find((scene) => scene.goal.trim() || (scene.title.trim() && scene.title !== 'Первая сцена'))
+  return {
+    summary: chapter.goal.trim(),
+    opening: opening?.excerpt?.trim() ?? '',
+    sceneLabel: opening ? (scenes.length > 1 ? sceneName(data, opening) : 'Начало текста') : undefined,
+    plan: !opening && planned ? planned.goal.trim() || sceneName(data, planned) : '',
+  }
+}
+
+type ChapterContext = ReturnType<typeof chapterContext>
+
+function DestinationPreview({ context }: { context?: ChapterContext }) {
+  if (!context) return null
+  return <span className="note-destination-preview">
+    {context.summary && <span>{context.summary}</span>}
+    {context.opening && <span className="note-destination-excerpt"><small>{context.sceneLabel}</small>{context.opening}</span>}
+    {context.plan && <span>{context.plan}</span>}
+  </span>
 }
 
 export function QuickNote({ projectId, onClose }: { projectId: string; onClose: () => void }) {
@@ -65,13 +87,11 @@ export function NotesDesk({ data }: { data: ProjectData }) {
 
   const unfiled = data.notes.filter((note) => isDeskNote(note) && !note.used && !note.chapterIds?.some((id) => data.chapterIndex.has(id)))
   const groups = [
-    { id: '', title: 'Входящие', preview: '', notes: unfiled },
+    { id: '', title: 'Входящие', context: undefined, notes: unfiled },
     ...data.outline.map(({ chapter, scenes }) => ({
-      id: chapter.id, title: chapter.title, preview: chapterPreview(chapter, scenes), notes: chapterNotes(data, chapter.id),
+      id: chapter.id, title: chapter.title, context: chapterContext(data, chapter, scenes), notes: chapterNotes(data, chapter.id),
     })),
   ]
-
-  const destinationPreview = groups.find((group) => group.id === destination)?.preview
 
   const assign = async (note: Note, from: string, to: string) => {
     if (from === to || busy.current || (to && !data.chapterIndex.has(to))) return
@@ -124,7 +144,7 @@ export function NotesDesk({ data }: { data: ProjectData }) {
             setTarget(undefined)
             if (source && note) void assign(note, source.id, group.id)
           }}>
-          <header><h2>{group.title}</h2>{group.preview && <p>{group.preview}</p>}</header>
+          <header><h2>{group.title}</h2><DestinationPreview context={group.context} /></header>
           {group.notes.map((note) => <article key={note.id} className="desk-note" draggable={!note.used} data-dragging={dragging === note.id || undefined}
             onDragStart={(event) => {
               event.dataTransfer.effectAllowed = 'move'
@@ -143,13 +163,14 @@ export function NotesDesk({ data }: { data: ProjectData }) {
       {capturing && <QuickNote projectId={data.project.id} onClose={() => setCapturing(false)} />}
       {moving && <Modal label="Переместить заметку" className="quick-draft-note stack" onClose={() => { if (!saving) setMoving(undefined) }}>
         <h2>Переместить заметку</h2>
-        <label className="stack">
-          <span>Куда</span>
-          <select className="select" value={destination} onChange={(event) => setDestination(event.target.value)}>
-            {groups.map((group) => <option key={group.id} value={group.id}>{group.title}</option>)}
-          </select>
-        </label>
-        {destinationPreview && <p className="muted">{destinationPreview}</p>}
+        <fieldset className="note-destination-list">
+          <legend className="sr-only">Куда</legend>
+          {groups.map((group) => <label className="note-destination" key={group.id}>
+            <input type="radio" name="note-destination" value={group.id} checked={destination === group.id} aria-label={group.title}
+              onChange={() => setDestination(group.id)} />
+            <span><strong>{group.title}</strong><DestinationPreview context={group.context} /></span>
+          </label>)}
+        </fieldset>
         <button className="btn primary" disabled={saving || destination === moving.from} onClick={() => void assign(moving.note, moving.from, destination)}>Переместить</button>
       </Modal>}
     </section>

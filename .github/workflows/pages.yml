@@ -39,6 +39,21 @@ jobs:
           VITE_SUPABASE_ANON_KEY: ${{ vars.VITE_SUPABASE_ANON_KEY }}
           VITE_YANDEX_CLIENT_ID: ${{ vars.VITE_YANDEX_CLIENT_ID }}
           VITE_YANDEX_PROXY_URL: ${{ vars.VITE_YANDEX_PROXY_URL }}
+      - name: Package the Windows desktop update
+        env:
+          BASE_PATH: /
+          VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ vars.VITE_SUPABASE_ANON_KEY }}
+          VITE_YANDEX_CLIENT_ID: ${{ vars.VITE_YANDEX_CLIENT_ID }}
+          VITE_YANDEX_PROXY_URL: ${{ vars.VITE_YANDEX_PROXY_URL }}
+        run: |
+          npm run build -- --outDir "$RUNNER_TEMP/manuscript-desktop"
+          mkdir -p "$GITHUB_WORKSPACE/dist/desktop"
+          cd "$RUNNER_TEMP/manuscript-desktop"
+          archive="$GITHUB_WORKSPACE/dist/desktop/manuscript.zip"
+          zip -qr "$archive" .
+          sha=$(sha256sum "$archive" | cut -d' ' -f1)
+          jq -n --arg revision "$GITHUB_SHA" --arg sha256 "$sha" '{revision:$revision, sha256:$sha256}' > "$GITHUB_WORKSPACE/dist/desktop/release.json"
       # The test version: the work branch, under /preview/, with its own database so it never touches real books.
       # Netlify previews do not open from everywhere; GitHub Pages does.
       - name: Build the test version

@@ -748,7 +748,8 @@ export async function mergeCharacters(fromId: string, intoId: string) {
       if (n.characterIds?.includes(fromId)) await save<Note>('notes', { ...n, characterIds: swap(n.characterIds) })
     }
     const about = [into.about, from.about].map((x) => x.trim()).filter(Boolean).join('\n\n')
-    await save<Character>('characters', { ...into, about })
+    const appearance = [into.appearance, from.appearance].map((x) => x?.trim()).filter(Boolean).join('\n\n')
+    await save<Character>('characters', { ...into, about, appearance: appearance || undefined, portrait: into.portrait ?? from.portrait })
     await remove('characters', fromId)
   })
 }

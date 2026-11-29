@@ -5,10 +5,12 @@ import { sceneName, writingScene, type ProjectData } from '../lib/hooks'
 import { go } from '../lib/router'
 import { toast } from '../lib/ui'
 import { Icon } from '../components/Icon'
+import { SceneActions, SceneGestureButton } from '../components/SceneActions'
 import { chapterNotes, chapterPreview } from './NotesDesk'
 
 export function ChaptersView({ data }: { data: ProjectData }) {
   const [expanded, setExpanded] = useState<string>()
+  const [selectedScene, setSelectedScene] = useState<string>()
   const [adding, setAdding] = useState(false)
   const [title, setTitle] = useState('')
   const opening = useRef(false)
@@ -60,19 +62,23 @@ export function ChaptersView({ data }: { data: ProjectData }) {
           const notesCount = chapterNotes(data, chapter.id).length
           return <article className="chapter-document" key={chapter.id}>
               <button type="button" className="chapter-document-open" onClick={() => void openChapter(chapter)}>
-                <div className="chapter-document-preview" aria-hidden="true">
-                  <Icon name="note" size={17} />
-                  {preview && <p>{preview}</p>}
+                <div className="chapter-document-preview">
+                  <span className="chapter-document-head">
+                    <Icon name="note" size={17} />
+                    <span className="chapter-document-title" title={chapter.title}>{chapter.title}</span>
+                  </span>
+                  {preview && <p aria-hidden="true">{preview}</p>}
                 </div>
-                <span className="chapter-document-title">{chapter.title}</span>
               </button>
               {(scenes.length > 1 || notesCount > 0) && <div className="chapter-document-tools">
                 {scenes.length > 1 && <button className="btn ghost sm" aria-expanded={expanded === chapter.id} onClick={() => setExpanded(expanded === chapter.id ? undefined : chapter.id)}>Сцены</button>}
                 {notesCount > 0 && <button className="btn ghost sm" onClick={() => go({ view: 'inbox', organize: true })}>Заметки · {notesCount}</button>}
               </div>}
               {expanded === chapter.id && <ul className="chapter-document-scenes" aria-label={`Сцены главы «${chapter.title}»`}>
-                {scenes.map((scene) => <li key={scene.id}>
-                  <button type="button" onClick={() => go({ view: 'text', sceneId: scene.id })}>{sceneName(data, scene)}</button>
+                {scenes.map((scene) => <li key={scene.id} className={`gesture-item ${selectedScene === scene.id ? 'actions-open' : ''}`}>
+                  <SceneGestureButton ariaExpanded={selectedScene === scene.id} onOpen={() => go({ view: 'text', sceneId: scene.id })}
+                    onActions={() => setSelectedScene(scene.id)}>{sceneName(data, scene)}</SceneGestureButton>
+                  {selectedScene === scene.id && <SceneActions data={data} scene={scene} onClose={() => setSelectedScene(undefined)} />}
                 </li>)}
               </ul>}
             </article>

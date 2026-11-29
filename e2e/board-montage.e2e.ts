@@ -40,11 +40,14 @@ test('a short empty plan leads straight to the chapters and grows a map when a l
 })
 
 async function drag(page: Page, source: Locator, destination: Locator) {
-  await source.scrollIntoViewIfNeeded()
+  await source.evaluate((element) => element.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' }))
   const from = (await source.boundingBox())!
-  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2)
+  const x = from.x + from.width / 2
+  const y = from.y + from.height / 2
+  expect(await source.evaluate((element, { x, y }) => element.contains(document.elementFromPoint(x, y)), { x, y })).toBe(true)
+  await page.mouse.move(x, y)
   await page.mouse.down()
-  await page.mouse.move(from.x + from.width / 2 + 12, from.y + from.height / 2, { steps: 3 })
+  await page.mouse.move(x + 12, y, { steps: 3 })
   await expect(destination).toBeVisible()
   const to = (await destination.boundingBox())!
   await page.mouse.move(to.x + to.width / 2, to.y + to.height * .38, { steps: 12 })
