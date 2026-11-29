@@ -40,7 +40,10 @@ async function seedStory(page: Page, { extras }: { extras?: boolean } = {}) {
   await page.getByRole('dialog', { name: 'Импорт истории' }).getByRole('button', { name: 'Импортировать' }).click()
   await expect(page.locator('.ProseMirror')).toBeVisible({ timeout: 30_000 })
   await page.waitForURL((url) => url.hash === '#/text' || url.hash.startsWith('#/text/'))
-  await ensureBoard(page)
+  if (await page.locator('.app-phone-documents').count()) {
+    await page.locator('.tabs-mobile').getByRole('button', { name: 'Главы', exact: true }).click()
+    await expect(page.locator('.document-library')).toBeVisible()
+  } else await ensureBoard(page)
   if (extras) {
     // Navigate through the visible mobile/desktop shell after the import has settled.
     // A direct hash written while the import refresh finishes can be replaced by lastSceneId.

@@ -100,8 +100,8 @@ export function ChaptersView({ data, phoneDocuments }: { data: ProjectData; phon
             {scenes.map((scene, index) => {
               const name = documentName(data, scene, chapterName, scenes)
               const preview = scene.excerpt?.trim() || scene.goal.trim() || (index === 0 && chapter?.goal.trim())
-              return <GestureActionButton key={scene.id} className="chapter-document-open" ariaLabel={name}
-                ariaDescription={`${chapterName}. Нажми для текста, удерживай для действий`} swipe={false}
+              return <GestureActionButton key={scene.id} className="chapter-document-open" ariaLabel={name === chapterName ? name : `${chapterName} · ${name}`}
+                ariaDescription="Нажми для текста, удерживай для действий" swipe={false}
                 onOpen={() => go({ view: 'text', sceneId: scene.id })} onActions={() => setSelected(scene.id)}>
                 <span className="chapter-document-preview">
                   <span className="chapter-document-head" aria-hidden="true"><Icon name="note" size={17} />
