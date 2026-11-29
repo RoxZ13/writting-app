@@ -5,17 +5,19 @@ import {
   KeyboardCode,
   KeyboardSensor,
   PointerSensor,
+  pointerWithin,
   TouchSensor,
   useDroppable,
   useSensor,
   useSensors,
   type Announcements,
+  type CollisionDetection,
   type DragEndEvent,
   type DragStartEvent,
 } from '@dnd-kit/core'
 import { SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { Chapter, Line, Marker, Project, Scene } from '../db/db'
 import {
   createChapter,
@@ -25,21 +27,25 @@ import {
   deleteChapter,
   ensurePool,
   mergeIntoPrevious,
-  moveScene,
+  movePlannedChapter,
+  movePlannedScene,
+  placeSceneEvent,
   PALETTE,
   patch,
   remove,
   reorderChapters,
+  type PlanMoveResult,
 } from '../db/repo'
 import { MarkerCard } from '../components/MarkerCard'
 import { Essence } from '../components/Plot'
 import { SceneSheet } from '../components/SceneSheet'
-import { BoardMontage, SceneBranchLabels } from '../components/BoardMontage'
+import type { MoveBoardScene } from '../components/ScenePlacement'
+import { BoardMontage, SceneBranchLabels, type MomentDropTarget } from '../components/BoardMontage'
 import { SceneTransition } from '../components/SceneTransition'
 import { GestureActionButton, SceneActions, SceneGestureButton } from '../components/SceneActions'
 import { StoryLine } from '../components/StoryLine'
 import { HeroBranches } from '../components/HeroBranches'
-import { isLocked, isPlaceholder, markerPayoffChapter, markerQuiet, markerSetupChapter, markerStatus, sceneName, type ProjectData } from '../lib/hooks'
+import { isPlaceholder, markerPayoffChapter, markerQuiet, markerSetupChapter, markerStatus, sceneName, type ProjectData } from '../lib/hooks'
 import { MARKER_STATES, statusOf } from '../lib/status'
 import { InlineEdit, Modal, toast } from '../lib/ui'
 import { deadlineText } from '../lib/stories'
@@ -50,8 +56,23 @@ import { Icon } from '../components/Icon'
 import { offerUndo, once, redo, toastUndo, undo, undoable, undoKey } from '../lib/undo'
 import { chapterWritingProgress, showManuscriptVolume } from '../lib/writing-progress'
 import { ChapterVolumeIndicator } from '../components/VolumeCounter'
+import type { SceneOrderConflict } from '../lib/scene-order'
+import { eventMomentOf } from '../lib/chronology'
 
 type Lens = { kind: 'all' } | { kind: 'line'; id: string } | { kind: 'markers' } | { kind: 'hero'; id: string }
+
+const isChapterDrop = (id: unknown) => String(id).startsWith('col:') && id !== 'col:pool'
+const montageCollision: CollisionDetection = (args) => {
+  const eventDrag = String(args.active.id).startsWith('event:')
+  const droppableContainers = args.droppableContainers.filter(({ id }) => {
+    if (eventDrag) return String(id).startsWith('event-drop:')
+    if (isChapterDrop(args.active.id)) return isChapterDrop(id)
+    return !String(id).startsWith('event-drop:')
+  })
+  const candidates = { ...args, droppableContainers }
+  if (!args.pointerCoordinates) return closestCorners(candidates)
+  return pointerWithin(candidates).sort((left, right) => Number(String(left.id).startsWith('col:')) - Number(String(right.id).startsWith('col:')))
+}
 
 /** Whether a scene steps back under the chosen lens: another line, no markers, or the hero is not in it. */
 function dims(lens: Lens, scene: Scene, data: ProjectData) {
@@ -74,7 +95,9 @@ export function BoardView({ data }: { data: ProjectData }) {
 
   // Open on "ты здесь", not wherever the previous screen was scrolled to. On the phone the page
   // is the story's home and starts at the top: «Продолжить» already leads there.
-  const phone = usePhone()
+  const phone = useMedia('(max-width: 760px)')
+  const touchInput = useMedia('(pointer: coarse)')
+  const touchMontage = view === 'montage' && touchInput
   useEffect(() => {
     window.scrollTo(0, 0)
     if (phone || view === 'montage') return
@@ -86,6 +109,9 @@ export function BoardView({ data }: { data: ProjectData }) {
   }, [phone, view])
   const [openScene, setOpenScene] = useState<string | null>(null)
   const [eventSceneId, setEventSceneId] = useState<string | null>(null)
+  const [orderSceneId, setOrderSceneId] = useState<string | null>(null)
+  const [moveConflict, setMoveConflict] = useState<SceneOrderConflict | null>(null)
+  const [chapterDestination, setChapterDestination] = useState<{ id: string }>()
   const [montageActions, setMontageActions] = useState<string | null>(null)
   const [transitionFrom, setTransitionFrom] = useState<string | null>(null)
   const sceneInSheet = openScene ? data.sceneById.get(openScene) : undefined
@@ -96,6 +122,7 @@ export function BoardView({ data }: { data: ProjectData }) {
   const openTransition = (id: string) => {
     setOpenScene(null)
     setEventSceneId(null)
+    setOrderSceneId(null)
     setTransitionFrom(id)
   }
   const [openMarker, setOpenMarker] = useState<string | null>(null)
@@ -129,40 +156,82 @@ export function BoardView({ data }: { data: ProjectData }) {
     const key = String(id)
     if (key === 'col:pool') return 'Пока без места'
     if (key.startsWith('col:')) return `глава «${data.chapterById.get(key.slice(4))?.title ?? ''}»`
-    const s = data.sceneById.get(key)
+    if (key.startsWith('event-drop:')) return 'место в хронологии'
+    const s = data.sceneById.get(key.startsWith('event:') ? key.slice(6) : key)
     return s ? `сцена «${sceneName(data, s)}»` : ''
+  }
+  const nameScene = (id: string) => {
+    const item = data.sceneById.get(id)
+    return item ? sceneName(data, item) : 'Сцена'
   }
   const announcements: Announcements = {
     onDragStart: ({ active }) => `Поднята ${place(active.id)}. Стрелками выбери место, пробел — положить, Escape — отменить.`,
     onDragOver: ({ active, over }) => (over && over.id !== active.id ? `${place(active.id)} — над: ${place(over.id)}` : undefined),
-    onDragEnd: ({ active, over }) => (over && over.id !== active.id ? `Сцена положена: ${place(over.id)}` : `${place(active.id)} осталась на месте`),
+    onDragEnd: ({ over }) => over ? `Выбрано место: ${place(over.id)}` : 'Перенос отменён',
     onDragCancel: ({ active }) => `Перенос отменён, ${place(active.id)} на месте`,
   }
   const onDragStart = (e: DragStartEvent) => setDragging(String(e.active.id))
+  const finishMove = (result: PlanMoveResult, label: string) => {
+    if (typeof result === 'object') {
+      setMoveConflict(result.conflict)
+      return false
+    }
+    if (result === 'locked') {
+      toast('Зафиксированная глава стоит на своём месте')
+      return false
+    }
+    if (result === 'moved') offerUndo(label)
+    return true
+  }
+  const placeScene: MoveBoardScene = async (sceneId, destination) => {
+    try {
+      const result = await undoable('перенос сцены', () => movePlannedScene(sceneId, destination))
+      if (touchMontage && result === 'moved' && destination.chapterId !== 'pool') setChapterDestination({ id: destination.chapterId })
+      const target = data.chapterById.get(destination.chapterId)?.title
+      return finishMove(result, target ? `Сцена перенесена в «${target}»` : 'Сцена перенесена')
+    } catch {
+      toast('Не удалось перенести сцену')
+      return false
+    }
+  }
+  const placeChapter = async (chapterId: string, targetId: string) => {
+    try {
+      finishMove(await undoable('сдвиг главы', () => movePlannedChapter(chapterId, targetId)), 'Глава сдвинута')
+    } catch {
+      toast('Не удалось перенести главу')
+    }
+  }
+  const placeEvent = async (sceneId: string, target?: MomentDropTarget) => {
+    if (!target) return
+    const anchor = 'momentId' in target
+      ? [...data.sceneById.values()].find((scene) => scene.id !== sceneId && eventMomentOf(scene)?.id === target.momentId)
+      : undefined
+    const placement = target.position === 'first' ? target : anchor && { position: target.position, anchorId: anchor.id }
+    if (!placement) return
+    try {
+      const result = await undoable('хронология сцены', () => placeSceneEvent(sceneId, placement))
+      if (result === 'changed') offerUndo('Хронология обновлена')
+      if (result === 'unavailable') toast('Момент изменился. Попробуй снова')
+    } catch {
+      toast('Не удалось обновить хронологию')
+    }
+  }
   const onDragEnd = (e: DragEndEvent) => {
     setDragging(null)
     const over = e.over?.id ? String(e.over.id) : null
     if (!over || over === e.active.id) return
     const sceneId = String(e.active.id)
-    const from = data.sceneById.get(sceneId)?.chapterId
-    const to = over === 'col:pool' ? undefined : over.startsWith('col:') ? over.slice(4) : data.sceneById.get(over)?.chapterId
-    if (isLocked(data, from) || isLocked(data, to)) return void toast('Глава зафиксирована — сцены в ней не двигаются. Открепить можно в ⋯ у главы')
-    const scenesOf = (chapterId: string) =>
-      chapterId === data.pool.chapter?.id ? data.pool.scenes : data.scenes.filter((s) => s.chapterId === chapterId)
-    const run = (fn: () => Promise<unknown>) => void undoable('перенос сцены', fn).then(() => offerUndo('Сцена перенесена'))
-    if (over === 'col:pool') {
-      run(async () => moveScene(sceneId, (await ensurePool(data.project.id)).id, data.pool.scenes.length))
-      return
-    }
-    if (over.startsWith('col:')) {
-      const chapterId = over.slice(4)
-      const count = scenesOf(chapterId).filter((s) => s.id !== sceneId).length
-      run(() => moveScene(sceneId, chapterId, count))
-      return
-    }
+    if (sceneId.startsWith('event:')) return void placeEvent(sceneId.slice(6), e.over?.data.current as MomentDropTarget | undefined)
+    if (isChapterDrop(sceneId)) return void placeChapter(sceneId.slice(4), over.slice(4))
+    if (over.startsWith('col:')) return void placeScene(sceneId, { chapterId: over.slice(4), slot: 'end' })
     const target = data.sceneById.get(over)
     if (!target) return
-    run(() => moveScene(sceneId, target.chapterId, scenesOf(target.chapterId).indexOf(target)))
+    const moving = data.sceneById.get(sceneId)
+    const event = e.activatorEvent
+    const after = event instanceof MouseEvent && view === 'montage'
+      ? event.clientY + e.delta.y > e.over!.rect.top + e.over!.rect.height / 2
+      : moving?.chapterId === target.chapterId && moving.order < target.order
+    void placeScene(sceneId, { chapterId: target.chapterId, slot: after ? { after: over } : { before: over } })
   }
 
   const hanging = data.markers.filter((m) => ['hanging', 'late'].includes(markerStatus(m, data)))
@@ -185,15 +254,11 @@ export function BoardView({ data }: { data: ProjectData }) {
     }).then(() => offerUndo('Глава добавлена'))
 
   const moveChapter = (i: number, dir: -1 | 1) => {
-    const ids = data.chapters.map((c) => c.id)
-    const j = i + dir
-    if (j < 0 || j >= ids.length) return
-    if (data.chapters[i].locked || data.chapters[j].locked) return void toast('Зафиксированная глава стоит на своём месте')
-    ;[ids[i], ids[j]] = [ids[j], ids[i]]
-    void undoable('сдвиг главы', () => reorderChapters(ids)).then(() => offerUndo('Глава сдвинута'))
+    const target = data.chapters[i + dir]
+    if (target) void placeChapter(data.chapters[i].id, target.id)
   }
 
-  const renderTouchScene = phone && view === 'montage' ? (scene: Scene) => (
+  const renderTouchScene = touchMontage ? (scene: Scene) => (
     <TimelineScene
       key={scene.id}
       data={data}
@@ -206,6 +271,7 @@ export function BoardView({ data }: { data: ProjectData }) {
       actionsOpen={montageActions === scene.id}
       onActions={() => setMontageActions((id) => id === scene.id ? null : scene.id)}
       onCloseActions={() => setMontageActions(null)}
+      onMove={placeScene}
     />
   ) : undefined
   const renderChapter = ({ chapter, scenes }: ProjectData['outline'][number], focused = false) => {
@@ -219,6 +285,8 @@ export function BoardView({ data }: { data: ProjectData }) {
         lens={lens}
         isFirst={index === 0}
         montage={view === 'montage'}
+        chapterDrag={view === 'montage' && !touchMontage}
+        touchMontage={touchMontage}
         focused={focused}
         renderTouchScene={renderTouchScene}
         onMove={(direction) => moveChapter(index, direction)}
@@ -228,9 +296,10 @@ export function BoardView({ data }: { data: ProjectData }) {
       />
     )
   }
+  const ghost = dragging && data.sceneById.get(dragging.startsWith('event:') ? dragging.slice(6) : dragging)
 
   return (
-    <div className={`board-page ${view === 'montage' ? 'board-page-montage' : ''}`}>
+    <div className={`board-page ${view === 'montage' ? 'board-page-montage' : ''} ${touchMontage ? 'montage-touch' : ''}`}>
       {phone && view !== 'montage' && <h1 className="sr-only">Доска</h1>}
       {phone && view !== 'montage' && <ContinueCard data={data} />}
       <div className={`board-bar ${phone && !filters && view !== 'montage' ? 'phone-empty' : ''}`}>
@@ -336,12 +405,13 @@ export function BoardView({ data }: { data: ProjectData }) {
       {lens.kind === 'line' && data.lineById.get(lens.id) && <LineNote data={data} lineId={lens.id} montage={view === 'montage'} onGone={() => setLens({ kind: 'all' })} />}
 
       {phone && view !== 'montage' ? (
-        <Timeline data={data} lens={lens} onOpenScene={setOpenScene} onOpenMarker={setOpenMarker} transitionAction={(id) => canPlanTransition(id) ? () => openTransition(id) : undefined} />
+        <Timeline data={data} lens={lens} onOpenScene={setOpenScene} onOpenMarker={setOpenMarker} onMove={placeScene} transitionAction={(id) => canPlanTransition(id) ? () => openTransition(id) : undefined} />
       ) : view === 'line' ? (
         <StoryLine
           data={data}
           onOpenScene={setOpenScene}
           dim={(s) => dims(lens, s, data)}
+          onConflict={setMoveConflict}
         />
       ) : (
         <DndContext
@@ -350,16 +420,19 @@ export function BoardView({ data }: { data: ProjectData }) {
             announcements,
             screenReaderInstructions: { draggable: 'Пробел поднимает карточку, стрелки двигают, пробел кладёт, Escape отменяет. Enter открывает сцену.' },
           }}
-          collisionDetection={closestCorners} onDragStart={onDragStart} onDragEnd={onDragEnd}>
+          collisionDetection={view === 'montage' ? montageCollision : closestCorners}
+          onDragStart={onDragStart} onDragEnd={onDragEnd} onDragCancel={() => setDragging(null)}>
           {view === 'montage' ? (
             <BoardMontage
               key={data.project.id}
               data={data}
+              touch={touchMontage}
+              chapterDestination={chapterDestination}
               dim={(scene) => dims(lens, scene, data)}
               onOpenEvent={(id) => { setEventSceneId(id); setOpenScene(id) }}
               renderChapter={renderChapter}
               renderPool={() => (
-                <details className="montage-pool" open={dragging || !data.chapters.length ? true : undefined}>
+                <details className="montage-pool" open={!touchMontage || !data.chapters.length ? true : undefined}>
                   <summary><Icon name="inbox" size={18} />Пока без места
                     {data.pool.scenes.length > 0 && <span className="small muted">{formatScenes(data.pool.scenes.length)}</span>}
                     <Icon name="down" size={14} />
@@ -376,20 +449,42 @@ export function BoardView({ data }: { data: ProjectData }) {
               <button className="add-column" onClick={() => void newChapter(data)}>+ Глава</button>
             </div>
           )}
-          <DragOverlay>{dragging && data.sceneById.get(dragging) ? (
-            <Card data={data} scene={data.sceneById.get(dragging)!} lens={lens} montage={view === 'montage'} overlay />
+          <DragOverlay>{ghost ? (
+            <Card data={data} scene={ghost} lens={lens} montage={view === 'montage'} overlay />
+          ) : dragging && isChapterDrop(dragging) ? (
+            <div className="montage-chapter-ghost"><Icon name="plan" size={18} /><strong>{data.chapterById.get(dragging.slice(4))?.title}</strong></div>
           ) : null}</DragOverlay>
         </DndContext>
       )}
 
-      {sceneInSheet && (
+      {sceneInSheet && !moveConflict && (
         <SceneSheet
           data={data}
           scene={sceneInSheet}
-          onClose={() => { setOpenScene(null); setEventSceneId(null) }}
+          onClose={() => { setOpenScene(null); setEventSceneId(null); setOrderSceneId(null) }}
           chronologyOpen={eventSceneId === sceneInSheet.id}
+          orderOpen={orderSceneId === sceneInSheet.id}
+          onMove={placeScene}
+          montage={view === 'montage'}
           onTransition={canPlanTransition(sceneInSheet.id) ? () => openTransition(sceneInSheet.id) : undefined}
         />
+      )}
+      {moveConflict && (
+        <Modal label="Перенос нарушает связь" className="scene-move-conflict" onClose={() => setMoveConflict(null)}>
+          <div className="stack">
+            <h2>Сцены связаны</h2>
+            <p>Сцена «{nameScene(moveConflict.ownerId)}» должна идти {moveConflict.position === 'after' ? 'после' : 'перед'} «{nameScene(moveConflict.anchorId)}».</p>
+            <div className="row">
+              <button className="btn primary" onClick={() => {
+                setOpenScene(moveConflict.ownerId)
+                setOrderSceneId(moveConflict.ownerId)
+                setEventSceneId(null)
+                setMoveConflict(null)
+              }}>Изменить связь</button>
+              <button className="btn ghost" onClick={() => setMoveConflict(null)}>Оставить на месте</button>
+            </div>
+          </div>
+        </Modal>
       )}
       {sourceScene && <SceneTransition data={data} from={sourceScene} onClose={() => setTransitionFrom(null)} />}
       {openMarker && data.markers.find((m) => m.id === openMarker) && (
@@ -409,6 +504,44 @@ function newChapter(data: ProjectData) {
   })
 }
 
+function QuickSceneInput({ label, placeholder, onCommit }: { label: string; placeholder: string; onCommit: (title: string) => Promise<unknown> }) {
+  const [draft, setDraft] = useState('')
+  const pending = useRef('')
+  const commit = () => {
+    const title = pending.current.trim()
+    if (!title) return
+    pending.current = ''
+    setDraft('')
+    void onCommit(title).catch(() => {
+      if (!pending.current) {
+        pending.current = title
+        setDraft(title)
+      }
+      toast('Не удалось сохранить сцену')
+    })
+  }
+  return <input
+    className="quick-add montage-scene-add"
+    value={draft}
+    aria-label={label}
+    placeholder={placeholder}
+    enterKeyHint="done"
+    onChange={(event) => { pending.current = event.target.value; setDraft(pending.current) }}
+    onBlur={commit}
+    onKeyDown={(event) => {
+      if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+        event.preventDefault()
+        commit()
+      }
+      if (event.key === 'Escape') {
+        pending.current = ''
+        setDraft('')
+        event.currentTarget.blur()
+      }
+    }}
+  />
+}
+
 function Column({
   data,
   chapter,
@@ -416,6 +549,8 @@ function Column({
   lens,
   isFirst,
   montage,
+  chapterDrag,
+  touchMontage,
   focused,
   renderTouchScene,
   onMove,
@@ -429,6 +564,8 @@ function Column({
   lens: Lens
   isFirst: boolean
   montage: boolean
+  chapterDrag: boolean
+  touchMontage: boolean
   focused: boolean
   renderTouchScene?: (scene: Scene) => React.ReactNode
   onMove: (dir: -1 | 1) => void
@@ -437,7 +574,9 @@ function Column({
   onOpenMarker: (id: string) => void
 }) {
   const locked = !!chapter.locked
-  const { setNodeRef, isOver } = useDroppable({ id: `col:${chapter.id}`, disabled: locked })
+  const { setNodeRef, setActivatorNodeRef, attributes, listeners, transform, transition, isDragging, isOver } = useSortable({
+    id: `col:${chapter.id}`, disabled: { draggable: !chapterDrag || locked, droppable: locked },
+  })
   const [draft, setDraft] = useState('')
   const [markerDraft, setMarkerDraft] = useState('')
   const [markerSide, setMarkerSide] = useState<'setup' | 'payoff'>('setup')
@@ -448,10 +587,11 @@ function Column({
   // The untouched «Первая сцена» of a new story is not shown: it only stands in the way of planning.
   const shown = scenes.filter((s) => !isPlaceholder(s, data))
   // On phones chapters are a list; only the chapter you are in starts unfolded.
-  const [folded, setFolded] = useState(!montage && !hasCurrent && !isFirst)
+  const [folded, setFolded] = useState(touchMontage ? !focused : !montage && !hasCurrent && !isFirst)
+  useEffect(() => { if (touchMontage) setFolded(!focused) }, [touchMontage, focused])
 
-  const addScene = async () => {
-    const title = draft.trim()
+  const addScene = async (value: string) => {
+    const title = value.trim()
     if (!title) return
     setDraft('')
     await undoable('новая сцена', () => createScene(data.project.id, chapter.id, title, { status: 'idea', lineIds: lens.kind === 'line' ? [lens.id] : [] }))
@@ -466,21 +606,13 @@ function Column({
     )
   }
   const edit = (label: string, changes: Partial<Chapter>) => void undoable(label, () => patch<Chapter>('chapters', chapter.id, changes))
-  const quickAdd = (
-    <input
-      className="quick-add"
-      aria-label={montage ? `Новая сцена в главе «${chapter.title}»` : undefined}
-      placeholder={montage ? 'Новая сцена' : '+ сцена: кратко, что происходит'}
-      value={draft}
-      onChange={(e) => setDraft(e.target.value)}
-      onKeyDown={montage ? undefined : (e) => e.key === 'Enter' && void addScene()}
-    />
-  )
-
   return (
-    <section ref={setNodeRef} data-chapter-id={chapter.id} className={`column ${focused ? 'montage-focused' : ''} ${isOver ? 'over' : ''} ${folded ? 'folded' : ''} ${locked ? 'locked' : ''}`}>
+    <section ref={setNodeRef} data-chapter-id={chapter.id} aria-label={montage ? chapter.title : undefined} className={`column ${focused ? 'montage-focused' : ''} ${isOver ? 'over' : ''} ${folded ? 'folded' : ''} ${locked ? 'locked' : ''}`}
+      style={chapterDrag ? { transform: CSS.Translate.toString(transform), transition, opacity: isDragging ? 0.35 : undefined } : undefined}>
       <header className="column-head">
         <div className="row" style={{ flexWrap: 'nowrap', gap: 6 }}>
+          {chapterDrag && !locked && <button type="button" ref={setActivatorNodeRef} className="montage-grip" {...attributes} {...listeners}
+            aria-label={`Перетащить главу «${chapter.title}»`} title="Перетащить главу"><Icon name="grip" size={17} /></button>}
           <button className="fold-btn" aria-expanded={!folded} aria-label={folded ? 'Развернуть главу' : 'Свернуть главу'} onClick={() => setFolded(!folded)}>
             {folded ? '▸' : '▾'}
           </button>
@@ -545,15 +677,15 @@ function Column({
             </div>
           </details>
         </div>
-        <InlineEdit
+        {(!touchMontage || !folded) && <InlineEdit
           className="column-goal"
           multiline
           placeholder="+ о чём глава"
           value={chapter.goal}
           onSave={(goal) => edit('цель главы', { goal })}
-        />
-        <BoardChapterProgress data={data} chapter={chapter} scenes={scenes} />
-        {deadlineText(chapter.deadline) && (
+        />}
+        {(!touchMontage || !folded) && <BoardChapterProgress data={data} chapter={chapter} scenes={scenes} touchMontage={touchMontage} />}
+        {(!touchMontage || !folded) && deadlineText(chapter.deadline) && (
           <div className={`deadline column-deadline ${deadlineText(chapter.deadline)!.late ? 'late' : ''}`}>
             <Icon name="clock" size={13} /> {deadlineText(chapter.deadline)!.text}
             {scenes.some((x) => x.status !== 'done') && ` · не готово ${scenes.filter((x) => x.status !== 'done').length} сц.`}
@@ -571,12 +703,10 @@ function Column({
         </div>
       </SortableContext>
 
-      {!locked && (montage ? (
-        <form className="montage-scene-add" onSubmit={(e) => { e.preventDefault(); void addScene() }}>
-          {quickAdd}
-          <button type="submit" aria-label={`Добавить сцену в главу «${chapter.title}»`} disabled={!draft.trim()}>+</button>
-        </form>
-      ) : quickAdd)}
+      {!locked && (montage ? <QuickSceneInput label={`Новая сцена в главе «${chapter.title}»`} placeholder="Новая сцена" onCommit={addScene} /> : (
+        <input className="quick-add" placeholder="+ сцена: кратко, что происходит" value={draft} onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => e.key === 'Enter' && void addScene(draft)} />
+      ))}
 
       {lens.kind === 'markers' && (
         <div className="column-markers">
@@ -717,10 +847,17 @@ function AskLock({ data }: { data: ProjectData }) {
   )
 }
 
-function BoardChapterProgress({ data, chapter, scenes, singleChapter = false }: { data: ProjectData; chapter: Chapter; scenes: Scene[]; singleChapter?: boolean }) {
+function BoardChapterProgress({ data, chapter, scenes, singleChapter = false, touchMontage = false }: { data: ProjectData; chapter: Chapter; scenes: Scene[]; singleChapter?: boolean; touchMontage?: boolean }) {
   const progress = chapterWritingProgress(data.project, scenes, undefined, chapter)
   const showVolume = showManuscriptVolume(data.project, data.chapters) && Boolean(progress.target)
   if (!showVolume && (singleChapter ? !progress.ready : !progress.written && !progress.ready)) return null
+  if (touchMontage) return (
+    <details className="montage-chapter-progress">
+      <summary><span>{showVolume ? 'Объём и готовность' : 'Готовность'}</span><span>{progress.written} из {progress.total} написано <Icon name="down" size={12} /></span></summary>
+      {showVolume && <ChapterVolumeIndicator project={data.project} progress={progress} chapterTitle={chapter.title} />}
+      {progress.ready > 0 && <small>Готово {formatScenes(progress.ready)}</small>}
+    </details>
+  )
   return (
     <div className="board-chapter-progress">
       {showVolume && <ChapterVolumeIndicator project={data.project} progress={progress} />}
@@ -761,8 +898,8 @@ function PoolColumn({ data, lens, onOpenScene, montage, renderTouchScene }: {
   const { setNodeRef, isOver } = useDroppable({ id: 'col:pool' })
   const [draft, setDraft] = useState('')
   const scenes = data.pool.scenes
-  const add = async () => {
-    const title = draft.trim()
+  const add = async (value: string) => {
+    const title = value.trim()
     if (!title) return
     setDraft('')
     await undoable('новая сцена', async () => createScene(data.project.id, (await ensurePool(data.project.id)).id, title, { status: 'idea' }))
@@ -782,13 +919,13 @@ function PoolColumn({ data, lens, onOpenScene, montage, renderTouchScene }: {
           )))}
         </div>
       </SortableContext>
-      <input
+      {montage ? <QuickSceneInput label="Сцена без главы" placeholder="Новая сцена без главы" onCommit={add} /> : <input
         className="quick-add"
         placeholder="+ сцена из головы"
         value={draft}
         onChange={(e) => setDraft(e.target.value)}
-        onKeyDown={(e) => e.key === 'Enter' && void add()}
-      />
+        onKeyDown={(e) => e.key === 'Enter' && void add(draft)}
+      />}
     </section>
   )
 }
@@ -834,10 +971,13 @@ function MarkerPill({ data, marker, side, onOpen }: { data: ProjectData; marker:
 }
 
 function SortableCard({ data, scene, lens, locked, montage, onOpen }: { data: ProjectData; scene: Scene; lens: Lens; locked?: boolean; montage?: boolean; onOpen: () => void }) {
-  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: scene.id, disabled: locked })
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging, isOver } = useSortable({ id: scene.id, disabled: locked })
   return (
     <div
       ref={setNodeRef}
+      className={montage && !locked ? 'montage-draggable-scene' : undefined}
+      data-scene-id={scene.id}
+      data-drop-over={montage && isOver && !isDragging ? 'true' : undefined}
       style={{ transform: CSS.Transform.toString(transform), transition, opacity: isDragging ? 0.3 : 1 }}
       {...attributes}
       // Fixed in place, but still opens: not «disabled» for the reader.
@@ -914,15 +1054,14 @@ function ContinueCard({ data }: { data: ProjectData }) {
   )
 }
 
-function usePhone() {
-  const query = '(max-width: 760px)'
+function useMedia(query: string) {
   const [phone, setPhone] = useState(() => matchMedia(query).matches)
   useEffect(() => {
     const mq = matchMedia(query)
     const on = () => setPhone(mq.matches)
     mq.addEventListener('change', on)
     return () => mq.removeEventListener('change', on)
-  }, [])
+  }, [query])
   return phone
 }
 
@@ -931,12 +1070,14 @@ function Timeline({
   lens,
   onOpenScene,
   onOpenMarker,
+  onMove,
   transitionAction,
 }: {
   data: ProjectData
   lens: Lens
   onOpenScene: (id: string) => void
   onOpenMarker: (id: string) => void
+  onMove: MoveBoardScene
   transitionAction: (id: string) => (() => void) | undefined
 }) {
   const here = data.project.lastSceneId ? data.sceneById.get(data.project.lastSceneId)?.chapterId : undefined
@@ -977,6 +1118,7 @@ function Timeline({
                 actionsOpen={sceneActions === s.id}
                 onActions={() => setSceneActions((id) => id === s.id ? null : s.id)}
                 onCloseActions={() => setSceneActions(null)}
+                onMove={onMove}
               />
             ))}
             <TimelineAdd data={data} lens={lens} />
@@ -1044,6 +1186,7 @@ function Timeline({
                       actionsOpen={sceneActions === s.id}
                       onActions={() => setSceneActions((id) => id === s.id ? null : s.id)}
                       onCloseActions={() => setSceneActions(null)}
+                      onMove={onMove}
                     />
                   ))}
                 {!chapter.locked && <TimelineAdd data={data} chapter={chapter} lens={lens} />}
@@ -1173,6 +1316,7 @@ function TimelineScene({
   actionsOpen,
   onActions,
   onCloseActions,
+  onMove,
 }: {
   data: ProjectData
   scene: Scene
@@ -1184,13 +1328,14 @@ function TimelineScene({
   actionsOpen: boolean
   onActions: () => void
   onCloseActions: () => void
+  onMove?: MoveBoardScene
 }) {
   const markers = data.markers.filter((m) => m.setupSceneId === scene.id || m.payoffSceneId === scene.id)
   const dim = dims(lens, scene, data)
   const current = data.project.lastSceneId === scene.id
   const sub = scene.goal || scene.excerpt
   return (
-    <div className={`gesture-item ${actionsOpen ? 'actions-open' : ''}`}>
+    <div className={`gesture-item ${actionsOpen ? 'actions-open' : ''}`} data-scene-id={scene.id}>
       <SceneGestureButton className={`tl-scene ${montage ? 'card-scene' : ''} ${dim ? 'dim' : ''} ${current ? 'current' : ''} ${scene.node ? 'node' : ''}`} onOpen={onOpen} onActions={onActions}>
         {scene.node ? <span className="ln-key" title="Ключевая сцена" /> : <span className="status-dot" style={{ background: statusOf(scene.status).color }} />}
         <span className="tl-text">
@@ -1201,7 +1346,7 @@ function TimelineScene({
         {markers.length > 0 && <span className="tl-mk">✦ {markers.length}</span>}
         {current && !storyEmpty(data) && <span className="here">ты здесь</span>}
       </SceneGestureButton>
-      {actionsOpen && <SceneActions data={data} scene={scene} onClose={onCloseActions} onEdit={onEdit} onTransition={onTransition} />}
+      {actionsOpen && <SceneActions data={data} scene={scene} onClose={onCloseActions} onEdit={onEdit} onTransition={onTransition} onMove={onMove} />}
     </div>
   )
 }

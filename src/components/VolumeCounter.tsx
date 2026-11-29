@@ -104,13 +104,20 @@ function GoalNumber({ label, value, onSave }: { label: string; value?: number; o
     onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur() }} /></label>
 }
 
-export function ChapterVolumeIndicator({ progress, project }: { progress: ReturnType<typeof chapterWritingProgress>; project: Project }) {
+export function ChapterVolumeIndicator({ progress, project, chapterTitle }: { progress: ReturnType<typeof chapterWritingProgress>; project: Project; chapterTitle?: string }) {
   const [open, setOpen] = useState(false)
   if (!progress.target) return null
   const note = chapterVolumeNote(progress)
   const site = platformOf(project)
   const limit = site.selected ? site.hard : undefined
   const hardMaximum = limit?.max ? (limit.unit === 'words' ? formatWords(limit.max) : limit.unit === 'html-chars' ? `${number(limit.max)} знаков HTML` : limit.unit === 'ficbook-pages' ? `${number(limit.max)} стр.` : formatChars(limit.max)) : undefined
+  if (chapterTitle !== undefined) return (
+    <div className="montage-volume" aria-label={`Объём главы «${chapterTitle}»`} role="group">
+      <small>{amount(progress.chars, progress.target)}{note && ` · ${note}`}</small>
+      <progress value={Math.min(1, progress.ratio)} max={1} aria-label={`Заполнение главы «${chapterTitle}»`} />
+      {hardMaximum && <small>{site.name} · максимум {hardMaximum}{limit?.note ? `. ${limit.note}` : ''}</small>}
+    </div>
+  )
   return <div className="chapter-volume-indicator">
     <button type="button" aria-expanded={open} aria-label="Объём главы" title={`${amount(progress.chars, progress.target)} · ${note}`} onClick={() => setOpen(!open)}>
       <span style={{ width: `${Math.min(1, progress.ratio) * 100}%` }} />

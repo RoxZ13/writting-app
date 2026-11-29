@@ -118,6 +118,10 @@ async function writeEdition(projectId: string): Promise<{ projectId: string; fir
       characterIds: map(s.characterIds),
       heat: s.heat,
       eventMoment: s.eventMoment,
+      orderRules: s.orderRules?.flatMap((rule) => {
+        const sceneId = ids.get(rule.sceneId)
+        return sceneId ? [{ ...rule, sceneId }] : []
+      }),
       rewriteFrom,
       updatedAt: 0,
     }

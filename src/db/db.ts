@@ -130,6 +130,8 @@ export interface Scene extends Base {
   together?: boolean
   /** A position in story time, independent of reading order. Scenes can share a moment ID. */
   eventMoment?: { id: string; order: number; label?: string }
+  /** Explicit dependencies in the manuscript's reading order. */
+  orderRules?: { sceneId: string; position: 'before' | 'after' }[]
   /** Emotional intensity, 1–5. Old field: the board now asks only for `tempo`. */
   heat?: number
   /** Pace, only when it stands out: a quiet scene or a tense one. No mark — an ordinary scene. */

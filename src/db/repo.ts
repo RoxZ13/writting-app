@@ -18,6 +18,7 @@ import { docParagraphs, docCharCount, docWordCount, emptyDoc } from '../lib/text
 import { isEpigraph, makeExcerpt } from '../lib/importer'
 import { nextRevision } from '../lib/revision'
 import { betweenMoments, chronologyOf, eventMomentOf, type EventPlacement } from '../lib/chronology'
+import { createsOrderCycle, hasScenePlan, introducedOrderConflict, type SceneOrderConflict, type SceneOrderRule } from '../lib/scene-order'
 
 /**
  * Observer of writes, installed by lib/undo.ts only while a board action runs. It gets the row as it was
@@ -382,6 +383,98 @@ export async function reorderChapters(ids: string[]) {
       const c = await db.chapters.get(id)
       if (c && c.order !== i) await save<Chapter>('chapters', { ...c, order: i })
     }
+  })
+}
+
+export type SceneDestination = {
+  chapterId: string
+  slot: 'start' | 'end' | { before: string } | { after: string }
+}
+export type PlanMoveResult = 'moved' | 'unchanged' | 'locked' | { conflict: SceneOrderConflict }
+
+async function readingPlan(projectId: string) {
+  const [rawChapters, rawScenes] = await Promise.all([
+    db.chapters.where('projectId').equals(projectId).toArray(),
+    db.scenes.where('projectId').equals(projectId).toArray(),
+  ])
+  const allChapters = alive(rawChapters)
+  const chapters = allChapters.filter((chapter) => !chapter.pool).sort((a, b) => a.order - b.order)
+  const scenes = alive(rawScenes).sort((a, b) => a.order - b.order)
+  const byChapter = new Map<string, string[]>()
+  for (const scene of scenes) {
+    const ids = byChapter.get(scene.chapterId) ?? []
+    ids.push(scene.id)
+    byChapter.set(scene.chapterId, ids)
+  }
+  const reading = chapters.flatMap((chapter) => byChapter.get(chapter.id) ?? [])
+  return { allChapters, chapters, scenes, byChapter, reading }
+}
+
+/** All board moves read and validate the live order before writing anything. */
+export async function movePlannedScene(sceneId: string, destination: SceneDestination): Promise<PlanMoveResult> {
+  return atomic(['chapters', 'scenes'], async () => {
+    const scene = await db.scenes.get(sceneId)
+    if (!scene || scene.deleted) return 'unchanged'
+    const { allChapters, chapters, scenes, byChapter, reading } = await readingPlan(scene.projectId)
+    const source = allChapters.find((chapter) => chapter.id === scene.chapterId)
+    const toPool = destination.chapterId === 'pool'
+    const target = allChapters.find((chapter) => toPool ? chapter.pool : chapter.id === destination.chapterId)
+    if (source?.locked || target?.locked) return 'locked'
+    if (!source || (!toPool && !target)) return 'unchanged'
+    const original = byChapter.get(target?.id ?? '') ?? []
+    const siblings = original.filter((id) => id !== sceneId)
+    const { slot } = destination
+    let index = slot === 'start' ? 0 : siblings.length
+    if (typeof slot === 'object') {
+      const anchor = siblings.indexOf('before' in slot ? slot.before : slot.after)
+      if (anchor < 0) return 'unchanged'
+      index = anchor + ('after' in slot ? 1 : 0)
+    }
+    if (target?.id === source.id && original.indexOf(sceneId) === index) return 'unchanged'
+    siblings.splice(index, 0, sceneId)
+    const next = chapters.flatMap((chapter) => chapter.id === target?.id ? siblings : (byChapter.get(chapter.id) ?? []).filter((id) => id !== sceneId))
+    const conflict = introducedOrderConflict(scenes, reading, next)
+    if (conflict) return { conflict }
+    await moveScene(sceneId, target?.id ?? (await ensurePool(scene.projectId)).id, index)
+    return 'moved'
+  })
+}
+
+export async function movePlannedChapter(chapterId: string, targetId: string): Promise<PlanMoveResult> {
+  return atomic(['chapters', 'scenes'], async () => {
+    const chapter = await db.chapters.get(chapterId)
+    if (!chapter || chapter.deleted || chapter.pool || chapterId === targetId) return 'unchanged'
+    const { chapters, scenes, byChapter, reading } = await readingPlan(chapter.projectId)
+    const from = chapters.findIndex((item) => item.id === chapterId)
+    const to = chapters.findIndex((item) => item.id === targetId)
+    if (from < 0 || to < 0) return 'unchanged'
+    if (chapters.slice(Math.min(from, to), Math.max(from, to) + 1).some((item) => item.locked)) return 'locked'
+    const order = [...chapters]
+    order.splice(from, 1)
+    order.splice(to, 0, chapter)
+    const conflict = introducedOrderConflict(scenes, reading, order.flatMap((item) => byChapter.get(item.id) ?? []))
+    if (conflict) return { conflict }
+    await reorderChapters(order.map((item) => item.id))
+    return 'moved'
+  })
+}
+
+export async function changeSceneOrderRule(ownerId: string, anchorId: string, position?: SceneOrderRule['position']) {
+  return atomic(['scenes'], async () => {
+    const owner = await db.scenes.get(ownerId)
+    if (!owner || owner.deleted) return 'missing'
+    const remaining = (owner.orderRules ?? []).filter((rule) => rule.sceneId !== anchorId)
+    if (position) {
+      const anchor = await db.scenes.get(anchorId)
+      if (!anchor || anchor.deleted || anchor.projectId !== owner.projectId) return 'missing'
+      if (!hasScenePlan(owner)) return 'incomplete'
+      const rule = { sceneId: anchorId, position }
+      const scenes = alive(await db.scenes.where('projectId').equals(owner.projectId).toArray())
+      if (createsOrderCycle(scenes, ownerId, rule)) return 'cycle'
+      remaining.push(rule)
+    }
+    await patch<Scene>('scenes', ownerId, { orderRules: remaining.length ? remaining : undefined })
+    return 'saved'
   })
 }
 

@@ -2670,6 +2670,85 @@ main.page.wide {
   gap: 12px;
   align-items: start;
 }
+.montage-workspace {
+  display: grid;
+  align-items: start;
+  gap: 14px;
+  min-width: 0;
+}
+.board-page-montage:not(.montage-touch) .montage-workspace:has(.montage-columns) {
+  grid-template-columns: minmax(0, 1fr) minmax(176px, .28fr);
+}
+.board-page-montage:not(.montage-touch) .montage-workspace .montage-pool {
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-lg);
+  background: var(--montage-panel);
+}
+.board-page-montage:not(.montage-touch) .montage-pool > summary {
+  padding-inline: 10px;
+}
+.board-page-montage:not(.montage-touch) .montage-pool .column {
+  background: transparent;
+  border: 0;
+  padding-top: 0;
+}
+.montage-grip {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 32px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--ink-2);
+}
+.montage-grip:hover {
+  background: var(--fill);
+  color: var(--ink);
+}
+.montage-grip,
+.montage-draggable-scene .card-scene,
+.montage-event-draggable {
+  cursor: grab;
+}
+.montage-grip:active,
+.montage-draggable-scene .card-scene:active,
+.montage-event-draggable:active {
+  cursor: grabbing;
+}
+.montage-draggable-scene[data-drop-over] .card-scene {
+  border-color: var(--brand);
+  background: var(--montage-tint);
+}
+.montage-chapter-ghost {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 12px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-2);
+}
+.montage-moment-drop {
+  display: grid;
+  place-items: center;
+  min-height: 34px;
+  padding: 4px 8px;
+  border: 1px dashed var(--line-2);
+  border-radius: var(--r-md);
+  font-size: var(--fs-ui);
+  color: var(--ink-2);
+}
+.montage-moment-drop.over {
+  border-color: var(--brand);
+  background: var(--montage-tint);
+  color: var(--ink);
+}
+.montage-unplaced > .montage-moment-drop {
+  margin-bottom: 8px;
+}
 .montage-columns.montage-single {
   grid-template-columns: minmax(0, 520px);
 }
@@ -2697,8 +2776,19 @@ main.page.wide {
   padding: 0;
 }
 .board-montage .column-title {
-  font-family: var(--serif);
+  font-family: var(--sans);
   letter-spacing: -.015em;
+}
+.board-montage :is(.card-title, .tl-name, .montage-event-card strong) {
+  font-family: var(--sans);
+  font-size: var(--fs-md);
+  font-weight: 620;
+  line-height: 1.4;
+  color: var(--ink);
+}
+.board-montage :is(.card-excerpt, .card-goal, .tl-sub) {
+  font-family: var(--sans);
+  font-size: var(--fs-ui);
 }
 .board-montage .column .column-goal:placeholder-shown {
   opacity: 1;
@@ -2708,40 +2798,18 @@ main.page.wide {
 .board-montage .column-count:empty {
   display: none;
 }
-.montage-scene-add {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 2px 4px 2px 8px;
+.board-montage .montage-scene-add {
+  min-height: 38px;
+  padding: 6px 10px;
+  margin: 0;
+  background: transparent;
   border: 1px dashed var(--line-2);
   border-radius: var(--r-md);
 }
-.montage-scene-add:focus-within {
+.board-montage .montage-scene-add:focus {
   border-style: solid;
   border-color: var(--montage-focus);
   background: var(--surface);
-}
-.board-montage .montage-scene-add > .quick-add {
-  flex: 1;
-  min-width: 0;
-  margin: 0;
-  background: none;
-}
-.montage-scene-add button {
-  flex: 0 0 32px;
-  min-height: 30px;
-  padding: 0;
-  border: 0;
-  border-radius: var(--r-sm);
-  background: var(--fill);
-  color: var(--ink);
-  font: 500 20px/1 var(--sans);
-  cursor: pointer;
-}
-.montage-scene-add button:disabled {
-  background: none;
-  color: var(--ink-3);
-  cursor: default;
 }
 .board-montage .card-scene,
 .montage-event-card {
@@ -2796,7 +2864,7 @@ main.page.wide {
 }
 .montage-moment h3 {
   margin: 0;
-  font: 600 var(--fs-lg)/1.35 var(--serif);
+  font: 650 var(--fs-lg)/1.35 var(--sans);
 }
 .montage-event-card {
   min-width: 0;
@@ -2867,6 +2935,108 @@ main.page.wide {
 .scene-chronology-controls select {
   width: 100%;
 }
+.scene-placement {
+  padding: 0 12px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-md);
+}
+.scene-placement summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 44px;
+  cursor: pointer;
+  list-style: none;
+}
+.scene-placement summary::after {
+  content: '⌄';
+  color: var(--ink-3);
+}
+.scene-placement[open] summary::after { transform: rotate(180deg); }
+.scene-placement summary::-webkit-details-marker { display: none; }
+.scene-placement-fields {
+  display: grid;
+  gap: 8px;
+  padding-bottom: 10px;
+}
+.scene-placement-fields label {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  font-size: var(--fs-ui);
+  color: var(--ink-2);
+}
+.scene-placement-fields button { justify-self: start; }
+.scene-order-rule {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.scene-order-rule span { overflow-wrap: anywhere; }
+.scene-move-conflict { width: min(430px, 100%); }
+.scene-move-conflict p { margin: 0; }
+.montage-touch .montage-workspace .montage-columns {
+  grid-template-columns: minmax(0, 1fr);
+}
+.montage-touch .montage-map { display: none; }
+.montage-mobile-overview {
+  border-top: 1px solid var(--line);
+  color: var(--ink-2);
+  font-size: var(--fs-ui);
+}
+.montage-mobile-overview summary { padding: 9px 0 0; cursor: pointer; }
+.montage-mobile-overview ul {
+  display: grid;
+  gap: 6px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.montage-mobile-overview li {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  border-inline-start: 3px solid var(--montage-line);
+  padding-inline-start: 8px;
+  overflow-wrap: anywhere;
+}
+.montage-touch .column .fold-btn {
+  display: inline-grid;
+  place-items: center;
+  min-width: 28px;
+  min-height: 40px;
+}
+.montage-touch .column.folded :is(.cards, .montage-scene-add, .column-markers, .marker-add) { display: none; }
+.montage-touch .column.folded { padding-block: 4px; }
+.montage-touch .column-deadline, .montage-touch .card-foot { font-size: var(--fs-xs); }
+.montage-touch .montage-scene-add { min-height: 44px; }
+.montage-chapter-progress {
+  border-top: 1px solid var(--line);
+  margin-top: 6px;
+  color: var(--ink-2);
+  font-size: var(--fs-sm);
+}
+.montage-chapter-progress summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-height: 44px;
+  cursor: pointer;
+  list-style: none;
+}
+.montage-chapter-progress summary::-webkit-details-marker { display: none; }
+.montage-chapter-progress summary span:last-child { display: inline-flex; align-items: center; gap: 4px; }
+.montage-chapter-progress[open] summary .ico { transform: rotate(180deg); }
+.montage-volume { display: grid; gap: 6px; padding: 0 0 8px; }
+.montage-volume progress { display: block; width: 100%; height: 8px; }
+@media (max-width: 1040px) {
+  .board-page-montage:not(.montage-touch) .montage-workspace:has(.montage-columns) { grid-template-columns: minmax(0, 1fr); }
+  .board-page-montage:not(.montage-touch) .montage-workspace .montage-pool { grid-row: 1; }
+  .board-page-montage:not(.montage-touch) .montage-pool .cards { max-height: 125px; overflow-y: auto; }
+}
 @media (max-width: 980px) {
   .montage-map-wide {
     --montage-tick-control: none;
@@ -2907,7 +3077,7 @@ main.page.wide {
   .montage-map-row > span:first-child {
     font-size: var(--fs-xs);
   }
-  .board-montage :is(.montage-event-card, .montage-stepper button, .montage-scene-add button, select) {
+  .board-montage :is(.montage-event-card, .montage-stepper button, select) {
     min-height: 44px;
   }
 }

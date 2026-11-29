@@ -1,4 +1,6 @@
-import { useMemo, useState, type CSSProperties, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react'
+import { useDndContext, useDraggable, useDroppable } from '@dnd-kit/core'
+import { rectSortingStrategy, SortableContext } from '@dnd-kit/sortable'
 import type { Chapter, Scene } from '../db/db'
 import { chronologyOf, momentLabel } from '../lib/chronology'
 import { isPlaceholder, sceneName, type ProjectData } from '../lib/hooks'
@@ -9,6 +11,13 @@ const MAX_OVERVIEW_COLUMNS = 24
 
 type ChapterGroup = ProjectData['outline'][number]
 type OverviewGroup = { id: string; title: string; scenes: Scene[] }
+export type MomentDropTarget = { position: 'first' } | { position: 'before' | 'after' | 'together'; momentId: string }
+
+function MomentDrop({ target, children }: { target: MomentDropTarget; children: ReactNode }) {
+  const id = target.position === 'first' ? 'event-drop:first' : `event-drop:${target.position}:${target.momentId}`
+  const { setNodeRef, isOver } = useDroppable({ id, data: target })
+  return <div ref={setNodeRef} className={`montage-moment-drop ${isOver ? 'over' : ''}`}>{children}</div>
+}
 
 export function SceneBranchLabels({ data, scene }: { data: ProjectData; scene: Scene }) {
   const lines = (scene.lineIds ?? []).flatMap((id) => data.lineById.get(id) ?? [])
@@ -21,19 +30,37 @@ export function SceneBranchLabels({ data, scene }: { data: ProjectData; scene: S
   )
 }
 
+function EventCard({ data, scene, dim, touch, onOpen }: { data: ProjectData; scene: Scene; dim: boolean; touch: boolean; onOpen: () => void }) {
+  const { attributes, listeners, setNodeRef, isDragging } = useDraggable({ id: `event:${scene.id}`, disabled: touch })
+  return (
+    <button type="button" ref={setNodeRef} {...(!touch ? attributes : {})} {...listeners}
+      aria-disabled={undefined} className={`montage-event-card ${dim ? 'montage-dim' : ''} ${!touch ? 'montage-event-draggable' : ''}`}
+      style={isDragging ? { opacity: .35 } : undefined} onClick={onOpen}>
+      <strong>{sceneName(data, scene)}</strong>
+      <span className="small muted">{data.chapterById.get(scene.chapterId)?.title ?? 'Пока без места'}</span>
+      <SceneBranchLabels data={data} scene={scene} />
+    </button>
+  )
+}
+
 export function BoardMontage({
-  data, dim, onOpenEvent, renderChapter, renderPool, onAddChapter,
+  data, touch, chapterDestination, dim, onOpenEvent, renderChapter, renderPool, onAddChapter,
 }: {
   data: ProjectData
+  touch: boolean
+  chapterDestination?: { id: string }
   dim: (scene: Scene) => boolean
   onOpenEvent: (id: string) => void
   renderChapter: (group: ChapterGroup, focused: boolean) => ReactNode
   renderPool: () => ReactNode
   onAddChapter: () => Promise<Chapter>
 }) {
+  const { active } = useDndContext()
+  const draggedEvent = String(active?.id ?? '').startsWith('event:') ? String(active?.id).slice(6) : undefined
   const [chronological, setChronological] = useState(false)
   const [chapterFocus, setChapterFocus] = useState(data.sceneById.get(data.project.lastSceneId ?? '')?.chapterId ?? '')
   const [eventFocus, setEventFocus] = useState('')
+  useEffect(() => { if (chapterDestination) setChapterFocus(chapterDestination.id) }, [chapterDestination])
   const reading = useMemo<OverviewGroup[]>(() => data.outline.map(({ chapter, scenes }) => ({
     id: chapter.id, title: chapter.title, scenes: scenes.filter((scene) => !isPlaceholder(scene, data)),
   })), [data])
@@ -70,18 +97,8 @@ export function BoardMontage({
   const placeName = chronological ? 'Момент' : 'Глава'
   const progress = `${chronological ? 'Моменты' : 'Главы'} ${end === start + 1 ? end : `${start + 1}–${end}`} из ${groups.length}`
 
-  const eventCard = (scene: Scene) => (
-    <button
-      type="button"
-      key={scene.id}
-      className={`montage-event-card ${dim(scene) ? 'montage-dim' : ''}`}
-      onClick={() => onOpenEvent(scene.id)}
-    >
-      <strong>{sceneName(data, scene)}</strong>
-      <span className="small muted">{data.chapterById.get(scene.chapterId)?.title ?? 'Пока без места'}</span>
-      <SceneBranchLabels data={data} scene={scene} />
-    </button>
-  )
+  const eventCard = (scene: Scene) => <EventCard key={scene.id} data={data} scene={scene} dim={dim(scene)} touch={touch} onOpen={() => onOpenEvent(scene.id)} />
+  const columnsStyle = { '--montage-visible': visible.length } as CSSProperties
 
   return (
     <section className="board-montage" aria-label="Монтажная">
@@ -103,6 +120,16 @@ export function BoardMontage({
                 </select>
               </label>
             </div>
+            {touch && overviewLines.length > 0 && <details className="montage-mobile-overview">
+              <summary>Линии по {chronological ? 'моментам' : 'главам'}</summary>
+              <ul>{overviewLines.map((line) => {
+                const places = groups.flatMap((group, index) => group.scenes.some((scene) => scene.lineIds?.includes(line.id))
+                  ? [chronological ? group.title : String(index + 1)] : [])
+                return <li key={line.id} style={{ '--montage-line': line.color } as CSSProperties}>
+                  <strong>{line.name}</strong><span>{places.join(', ') || 'Пока без сцен'}</span>
+                </li>
+              })}</ul>
+            </details>}
             <div className={`montage-map ${bins.length > 12 ? 'montage-map-wide' : ''}`} style={{ '--montage-count': bins.length } as CSSProperties}>
               <div className="montage-map-row montage-map-index">
                 <span>{placeName}</span>
@@ -149,15 +176,30 @@ export function BoardMontage({
             </div>
           </div>
       )}
-      {visible.length > 0 && (
-        <div className={`montage-columns ${visible.length === 1 ? 'montage-single' : ''}`} style={{ '--montage-visible': visible.length } as CSSProperties}>
-          {chronological ? visible.map((group, index) => (
-            <section className={`montage-moment ${start + index === focus ? 'montage-focused' : ''}`} key={group.id}>
+      {chronological ? visible.length > 0 && (
+        <div className={`montage-columns ${visible.length === 1 ? 'montage-single' : ''}`} style={columnsStyle}>
+          {visible.map((group, index) => {
+            const canDrop = draggedEvent && group.scenes.some((scene) => scene.id !== draggedEvent)
+            return <section className={`montage-moment ${start + index === focus ? 'montage-focused' : ''}`} key={group.id}>
+              {canDrop && <MomentDrop target={{ position: 'before', momentId: group.id }}>До</MomentDrop>}
               <h3>{group.title}</h3>
               {group.scenes.length > 1 && <span className="small muted">Одновременно</span>}
               {group.scenes.map(eventCard)}
+              {canDrop && <>
+                <MomentDrop target={{ position: 'together', momentId: group.id }}>Одновременно</MomentDrop>
+                <MomentDrop target={{ position: 'after', momentId: group.id }}>После</MomentDrop>
+              </>}
             </section>
-          )) : data.outline.slice(start, end).map((group, index) => renderChapter(group, start + index === focus))}
+          })}
+        </div>
+      ) : (
+        <div className="montage-workspace">
+          {visible.length > 0 && <SortableContext items={visible.map((group) => `col:${group.id}`)} strategy={rectSortingStrategy}>
+            <div className={`montage-columns ${visible.length === 1 ? 'montage-single' : ''}`} style={columnsStyle}>
+              {data.outline.slice(start, end).map((group, index) => renderChapter(group, start + index === focus))}
+            </div>
+          </SortableContext>}
+          {renderPool()}
         </div>
       )}
       {chronological && !moments.length && !unplaced.length && (
@@ -167,14 +209,13 @@ export function BoardMontage({
           <button type="button" className="btn sm" onClick={() => setChronological(false)}>К главам</button>
         </div>
       )}
-      {chronological ? (
-        unplaced.length > 0 && (
-          <details className="montage-unplaced" open={events.length === 0}>
+      {chronological && unplaced.length > 0 && (
+          <details className="montage-unplaced" open>
             <summary><Icon name="clock" size={18} />Без времени <span className="small muted">{unplaced.length}</span><Icon name="down" size={14} /></summary>
+            {draggedEvent && !events.length && <MomentDrop target={{ position: 'first' }}>Первое событие</MomentDrop>}
             <div className="montage-unplaced-scenes">{unplaced.map(eventCard)}</div>
           </details>
-        )
-      ) : renderPool()}
+      )}
     </section>
   )
 }

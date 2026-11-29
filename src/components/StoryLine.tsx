@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Scene } from '../db/db'
-import { createChapter, createScene, ensurePool, moveScene, patch } from '../db/repo'
+import { createChapter, createScene, ensurePool, movePlannedScene, patch } from '../db/repo'
 import { isPlaceholder, sceneShort, type ProjectData } from '../lib/hooks'
 import { sceneHints } from '../lib/hints'
 import { MAIN } from '../lib/moments'
 import { offerUndo, undoable } from '../lib/undo'
+import type { SceneOrderConflict } from '../lib/scene-order'
 
 const SLOT = 104 // one scene: a point and its name under it
 const GAP = 24 // between chapters
@@ -38,7 +39,7 @@ const short = (s: string) => (s.length > NAME ? `${s.slice(0, NAME - 1).trimEnd(
  * Everything else stays out of sight until asked for: hover a point — its hints arc to their scenes;
  * click — the scene opens; drag — it moves (onto another line or chapter, or down to «Пока без места»).
  */
-export function StoryLine({ data, dim, onOpenScene }: { data: ProjectData; dim: (s: Scene) => boolean; onOpenScene: (id: string) => void }) {
+export function StoryLine({ data, dim, onOpenScene, onConflict }: { data: ProjectData; dim: (s: Scene) => boolean; onOpenScene: (id: string) => void; onConflict: (conflict: SceneOrderConflict) => void }) {
   const svg = useRef<SVGSVGElement>(null)
   const box = useRef<HTMLDivElement>(null)
   const poolRef = useRef<HTMLDivElement>(null)
@@ -137,24 +138,31 @@ export function StoryLine({ data, dim, onOpenScene }: { data: ProjectData; dim: 
     return { c, lane, slot }
   }
   const drop = (id: string, px: number, py: number, clientY: number) =>
-    undoable('перенос сцены', () => place(id, px, py, clientY)).then(() => offerUndo('Сцена перенесена'))
+    undoable('перенос сцены', () => place(id, px, py, clientY)).then((changed) => { if (changed) offerUndo('Сцена перенесена') })
   const place = async (id: string, px: number, py: number, clientY: number) => {
     const s = data.sceneById.get(id)
     if (!s) return
     const poolTop = poolRef.current?.getBoundingClientRect().top
     if (poolTop !== undefined && clientY >= poolTop) {
-      const pool = await ensurePool(data.project.id)
-      if (s.chapterId !== pool.id) await moveScene(id, pool.id, data.pool.scenes.length)
-      return
+      const result = await movePlannedScene(id, { chapterId: 'pool', slot: 'end' })
+      if (typeof result === 'object') onConflict(result.conflict)
+      return result === 'moved'
     }
     const t = target(px, py)
     if (!t) return
     const old = data.outline.find((o) => o.chapter.id === t.c.id)?.scenes.filter((x) => !isPlaceholder(x, data)) ?? []
     const was = old.findIndex((x) => x.id === id)
-    await moveScene(id, t.c.id, was !== -1 && t.slot > was ? t.slot - 1 : t.slot)
+    const anchor = old.filter((item) => item.id !== id)[was !== -1 && t.slot > was ? t.slot - 1 : t.slot]
+    const result = await movePlannedScene(id, { chapterId: t.c.id, slot: anchor ? { before: anchor.id } : 'end' })
+    if (typeof result === 'object') { onConflict(result.conflict); return false }
+    if (result === 'locked') return false
     // A scene on one line moves to the line it was dropped on; a scene joining several lines keeps them.
     const own = (s.lineIds ?? []).filter((l) => data.lineById.has(l))
-    if (own.length <= 1 && (own[0] ?? MAIN) !== t.lane.id) await patch<Scene>('scenes', id, { lineIds: t.lane.id === MAIN ? [] : [t.lane.id] })
+    if (own.length <= 1 && (own[0] ?? MAIN) !== t.lane.id) {
+      await patch<Scene>('scenes', id, { lineIds: t.lane.id === MAIN ? [] : [t.lane.id] })
+      return true
+    }
+    return result === 'moved'
   }
   const ghost = drag?.moved ? target(drag.x, drag.y) : null
 

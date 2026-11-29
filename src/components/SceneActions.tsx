@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import type { Scene } from '../db/db'
-import { deleteScene, duplicateScene, ensurePool, moveScene } from '../db/repo'
+import { deleteScene, duplicateScene, movePlannedScene } from '../db/repo'
 import { isLocked, sceneName, type ProjectData } from '../lib/hooks'
 import { toastUndo, undoable } from '../lib/undo'
+import { toast } from '../lib/ui'
+import type { MoveBoardScene } from './ScenePlacement'
 
 /** A scene row stays visually quiet: familiar gestures reveal the actions when they are wanted. */
 export function GestureActionButton({
@@ -115,7 +117,7 @@ export function SceneGestureButton(props: Omit<Parameters<typeof GestureActionBu
 }
 
 /** Contextual actions stay next to their scene, so the author never loses what is being changed. */
-export function SceneActions({ data, scene, onClose, onEdit, onTransition }: { data: ProjectData; scene: Scene; onClose: () => void; onEdit?: () => void; onTransition?: () => void }) {
+export function SceneActions({ data, scene, onClose, onEdit, onTransition, onMove }: { data: ProjectData; scene: Scene; onClose: () => void; onEdit?: () => void; onTransition?: () => void; onMove?: MoveBoardScene }) {
   const [moving, setMoving] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [deleting, setDeleting] = useState(false)
@@ -127,10 +129,13 @@ export function SceneActions({ data, scene, onClose, onEdit, onTransition }: { d
   const inPool = scene.chapterId === data.pool.chapter?.id
   const place = async (target: string) => {
     if (target === scene.chapterId || (target === 'pool' && inPool)) return onClose()
-    await undoable('перенос сцены', async () => {
-      if (target === 'pool') await moveScene(scene.id, (await ensurePool(data.project.id)).id, data.pool.scenes.length)
-      else await moveScene(scene.id, target, data.scenes.filter((item) => item.chapterId === target && item.id !== scene.id).length)
-    })
+    if (onMove) {
+      if (await onMove(scene.id, { chapterId: target, slot: 'end' })) onClose()
+      return
+    }
+    const result = await undoable('перенос сцены', () => movePlannedScene(scene.id, { chapterId: target, slot: 'end' }))
+    if (typeof result === 'object') { toast('Перенос нарушает связь сцен. Связь можно изменить на доске'); return }
+    if (result === 'locked') { toast('Глава зафиксирована'); return }
     onClose()
     toastUndo(target === 'pool' ? 'Сцена убрана в «Пока без места»' : 'Сцена перенесена')
   }

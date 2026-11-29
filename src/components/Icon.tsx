@@ -18,6 +18,7 @@ const PATHS: Record<string, string> = {
   focus: 'M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4M12 13a1 1 0 1 0 0-2 1 1 0 0 0 0 2Z',
   close: 'M6 6l12 12M18 6 6 18',
   more: 'M5 12h.5M12 12h.5M19 12h.5',
+  grip: 'M9 5h.01M15 5h.01M9 12h.01M15 12h.01M9 19h.01M15 19h.01',
   clock: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm0-13v4.5l3 2',
   down: 'm6 9 6 6 6-6',
   right: 'm9 6 6 6-6 6',

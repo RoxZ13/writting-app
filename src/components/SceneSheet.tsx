@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { Scene } from '../db/db'
-import { createMarker, deleteScene as deleteSceneRecord, ensurePool, mergeSceneIntoPrevious, moveScene, patch, splitChapterAt } from '../db/repo'
+import { createMarker, deleteScene as deleteSceneRecord, mergeSceneIntoPrevious, patch, splitChapterAt } from '../db/repo'
 import { go } from '../lib/router'
 import { modalRoot, useModal } from '../lib/ui'
 import { isLocked, sceneName, type ProjectData } from '../lib/hooks'
@@ -11,9 +11,10 @@ import { MarkerCard } from './MarkerCard'
 import { RefChips } from './Refs'
 import { Icon } from './Icon'
 import { SceneChronology } from './SceneChronology'
+import { SceneOrderRules, ScenePlacement, type MoveBoardScene } from './ScenePlacement'
 
 /** Quick edit of a scene from the board: what happens, lines, people, markers. No editor needed. */
-export function SceneSheet({ data, scene, onClose, onTransition, chronologyOpen }: { data: ProjectData; scene: Scene; onClose: () => void; onTransition?: () => void; chronologyOpen?: boolean }) {
+export function SceneSheet({ data, scene, onClose, onTransition, chronologyOpen, orderOpen, onMove, montage }: { data: ProjectData; scene: Scene; onClose: () => void; onTransition?: () => void; chronologyOpen?: boolean; orderOpen?: boolean; onMove: MoveBoardScene; montage?: boolean }) {
   const sheetRef = useRef<HTMLDivElement>(null)
   useModal(sheetRef)
   const [title, setTitle] = useState(scene.title)
@@ -41,7 +42,7 @@ export function SceneSheet({ data, scene, onClose, onTransition, chronologyOpen 
   const where = (
     <label className="sheet-where">
       <span className="field-label">{phone ? 'Где стоит' : 'Перенести в'}</span>
-      <select className="select" value={inPool ? 'pool' : scene.chapterId} disabled={locked} onChange={(e) => void place(e.target.value)}>
+      <select className="select" value={inPool ? 'pool' : scene.chapterId} disabled={locked} onChange={(e) => void onMove(scene.id, { chapterId: e.target.value, slot: 'end' })}>
         <option value="pool">Пока без места</option>
         {data.chapters.map((c) => (
           <option key={c.id} value={c.id} disabled={c.locked && c.id !== scene.chapterId}>
@@ -72,15 +73,6 @@ export function SceneSheet({ data, scene, onClose, onTransition, chronologyOpen 
       </button>
     </div>
   )
-  const place = async (to: string) => {
-    if (to === 'pool') {
-      await undoable('перенос сцены', async () => moveScene(scene.id, (await ensurePool(data.project.id)).id, data.pool.scenes.length))
-      toastUndo('Сцена в «Пока без места»')
-    } else {
-      await undoable('перенос сцены', () => moveScene(scene.id, to, data.scenes.filter((s) => s.chapterId === to && s.id !== scene.id).length))
-      toastUndo(`Сцена перенесена в «${data.chapterById.get(to)?.title}»`)
-    }
-  }
   const deleteScene = async () => {
     if (!confirm(`Удалить «${sceneName(data, scene)}» вместе с текстом?`)) return
     await undoable('удаление сцены', () => deleteSceneRecord(scene.id))
@@ -119,8 +111,9 @@ export function SceneSheet({ data, scene, onClose, onTransition, chronologyOpen 
         <button className="btn primary" onClick={() => go({ view: 'write', sceneId: scene.id })}>
           Писать эту сцену →
         </button>
-        {phone && where}
-        {!phone && plotControls}
+        {montage && <ScenePlacement key={scene.id} data={data} scene={scene} onMove={onMove} />}
+        {!montage && phone && where}
+        {!montage && !phone && plotControls}
 
         <details className="sheet-section sheet-ref-fold">
           <summary><span>Линии</span><span className="small muted">{selectedLines.join(', ') || 'Не выбраны'}</span></summary>
@@ -146,11 +139,12 @@ export function SceneSheet({ data, scene, onClose, onTransition, chronologyOpen 
         )}
 
         <SceneChronology data={data} scene={scene} expanded={chronologyOpen} />
+        <SceneOrderRules key={scene.id} data={data} scene={scene} expanded={orderOpen} />
         <details className="sheet-more">
           <summary>Ещё</summary>
           <div className="stack" style={{ gap: 12, marginTop: 12 }}>
-            {!phone && where}
-            {phone && plotControls}
+            {!montage && !phone && where}
+            {(montage || phone) && plotControls}
             {onTransition && <button className="btn" onClick={onTransition}>Придумать переход</button>}
             <button
               className="btn"
