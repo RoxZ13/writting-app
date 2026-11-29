@@ -1,9 +1,9 @@
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from './db/db'
 import { isReviewableConflict, isUnreviewedSyncVersion } from './lib/conflicts'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
 import { getCloudConfig, getSyncStatus, onSyncStatus, startCloudSync, type SyncStatus } from './db/cloud'
-import { writingScene, useProjectData, useProjects, type ProjectData } from './lib/hooks'
+import { documentChapterName, writingScene, useProjectData, useProjects, type ProjectData } from './lib/hooks'
 import { recountChars, recountWords, tidyImportedScenes } from './db/repo'
 import { go, useRoute, type Route } from './lib/router'
 import { getCurrentProjectId, hotkey, returnFocus, session, setCurrentProjectId } from './lib/session'
@@ -37,8 +37,20 @@ const TABS: { view: Route['view']; label: string; ico: string }[] = [
   { view: 'characters', label: 'Герои', ico: 'people' },
 ]
 
+const phoneDocumentsQuery = '(max-width: 1000px) and (pointer: coarse)'
+const phoneDocumentsSnapshot = () => matchMedia(phoneDocumentsQuery).matches
+function subscribeToPhoneDocuments(change: () => void) {
+  const media = matchMedia(phoneDocumentsQuery)
+  media.addEventListener('change', change)
+  return () => media.removeEventListener('change', change)
+}
+
 export function App() {
   const requestedRoute = useRoute()
+  const phoneDocuments = useSyncExternalStore(subscribeToPhoneDocuments, phoneDocumentsSnapshot)
+  useEffect(() => {
+    if (phoneDocuments && requestedRoute.view === 'board') go({ view: 'chapters' }, { replace: true })
+  }, [phoneDocuments, requestedRoute.view])
   const projects = useProjects()
   const [projectId, setProjectId] = useState(getCurrentProjectId)
   const [capture, setCapture] = useState<'note' | 'tools' | null>(null)
@@ -174,8 +186,9 @@ export function App() {
   const selectProject = useCallback((id: string, view?: 'text' | 'board' | 'book', sceneId?: string) => {
     setProjectId(id)
     setCurrentProjectId(id)
-    go(view === 'board' || view === 'book' ? { view } : { view: 'text', sceneId, resume: !view && !sceneId })
-  }, [])
+    if (view === 'board') go({ view: phoneDocuments ? 'chapters' : 'board' })
+    else go(view === 'book' ? { view } : { view: 'text', sceneId, resume: !view && !sceneId })
+  }, [phoneDocuments])
   // Another page can open a story (a new edition, for one) without knowing how stories are switched.
   useEffect(() => {
     const on = (e: Event) => {
@@ -225,9 +238,9 @@ export function App() {
   }
 
   const bookmark = writingScene(data)
-  const route: Route = requestedRoute.view === 'text' && !requestedRoute.sceneId && !bookmark && (requestedRoute.resume || !data.scenes.length)
-    ? { view: 'chapters' }
-    : requestedRoute
+  const showChapters = (phoneDocuments && requestedRoute.view === 'board') ||
+    (requestedRoute.view === 'text' && !requestedRoute.sceneId && !bookmark && (requestedRoute.resume || !data.scenes.length))
+  const route: Route = showChapters ? { view: 'chapters' } : requestedRoute
   const textScene = route.view === 'text'
     ? (route.sceneId && data.sceneById.has(route.sceneId) ? route.sceneId : undefined) ?? bookmark?.id ?? data.scenes[0]?.id
     : undefined
@@ -264,7 +277,7 @@ export function App() {
         </aside>
         <main className="lib-main">
           {route.view === 'library' && <LibraryView projects={projects} currentId={data.project.id} onOpen={selectProject} />}
-          {route.view === 'settings' && <SettingsView sync={sync} showVersions={route.versions} />}
+          {route.view === 'settings' && <SettingsView sync={sync} showVersions={route.versions} phoneDocuments={phoneDocuments} />}
           {route.view === 'help' && <HelpView />}
         </main>
         <Toaster />
@@ -273,12 +286,12 @@ export function App() {
   }
 
   return (
-    <div className={`app app-${route.view} ${reveal || (fresh && route.view === 'text') ? 'reveal' : ''}`}>
-      <AppHeader data={data} route={route} sceneId={textScene} safety={safety} onSearch={() => setSearching('')} />
+    <div className={`app app-${route.view}${phoneDocuments ? ' app-phone-documents' : ''} ${reveal || (fresh && route.view === 'text') ? 'reveal' : ''}`}>
+      <AppHeader data={data} route={route} sceneId={textScene} safety={safety} phoneDocuments={phoneDocuments} onSearch={() => setSearching('')} />
       <BackupReminder />
       {route.view === 'text' && textScene && (
         <WriteView key={`${textScene}:${route.resume ? 'resume' : 'scene'}`} data={data} sceneId={textScene} resumePosition={resumePosition}
-          onQuickNote={() => setCapture('note')} onSearch={(q) => setSearching(q ?? '')} />
+          phoneDocuments={phoneDocuments} onQuickNote={() => setCapture('note')} onSearch={(q) => setSearching(q ?? '')} />
       )}
       {route.view === 'text' && !textScene && (
         <main className="page">
@@ -292,7 +305,7 @@ export function App() {
       )}
       {route.view !== 'text' && (
         <main className={`page ${route.view === 'board' ? 'wide' : ''}`}>
-          {route.view === 'chapters' && <ChaptersView key={data.project.id} data={data} />}
+          {route.view === 'chapters' && <ChaptersView key={data.project.id} data={data} phoneDocuments={phoneDocuments} />}
           {route.view === 'board' && <BoardView data={data} />}
           {route.view === 'characters' && <CharactersView data={data} />}
           {route.view === 'lore' && <LoreView data={data} />}
@@ -300,8 +313,8 @@ export function App() {
           {route.view === 'book' && <BookView data={data} />}
         </main>
       )}
-      {route.view !== 'text' && route.view !== 'chapters' && !(route.view === 'inbox' && route.organize) && (
-        <button className="fab" title="Быстрая запись: мысль, цитата, маячок (Ctrl/⌘ + J)" aria-label="Быстрая запись" onClick={() => setCapture('tools')}>
+      {route.view !== 'text' && route.view !== 'chapters' && route.view !== 'inbox' && (
+        <button className="fab" title="Быстрая запись: мысль, цитата, маячок (Ctrl/⌘ + J)" aria-label="Быстрая запись" onClick={() => setCapture('note')}>
           <Icon name="bolt" size={22} />
         </button>
       )}
@@ -314,10 +327,11 @@ export function App() {
   )
 }
 
-function AppHeader({ data, route, sceneId, safety, onSearch }: { data: ProjectData; route: Route; sceneId?: string; safety: DataSafetyStatus; onSearch: () => void }) {
+function AppHeader({ data, route, sceneId, safety, phoneDocuments, onSearch }: { data: ProjectData; route: Route; sceneId?: string; safety: DataSafetyStatus; phoneDocuments: boolean; onSearch: () => void }) {
   const [syncDetails, setSyncDetails] = useState(false)
   const scene = sceneId ? data.sceneById.get(sceneId) : undefined
-  const chapterTitle = scene && data.chapterById.get(scene.chapterId)?.title
+  const chapter = scene && data.chapterById.get(scene.chapterId)
+  const chapterTitle = chapter ? (phoneDocuments ? documentChapterName(data, chapter) : chapter.title) : (scene ? 'Пока без главы' : undefined)
   const inbox = data.notes.filter((n) => !n.archived && !n.sceneId && !n.used && !n.chapterIds?.some((id) => data.chapterIndex.has(id)) && !n.characterIds?.length).length
   const openLibrary = async () => {
     if (route.view !== 'text' || !session.flushEditor || await session.flushEditor()) go({ view: 'library' })
@@ -352,7 +366,7 @@ function AppHeader({ data, route, sceneId, safety, onSearch }: { data: ProjectDa
         </div>
         <WorkspaceTabs className="tabs tabs-desktop" route={route} inbox={inbox} onSearch={onSearch} />
       </header>
-      <WorkspaceTabs className="tabs tabs-mobile" route={route} inbox={inbox} onSearch={onSearch} mobile />
+      <WorkspaceTabs className="tabs tabs-mobile" route={route} inbox={inbox} onSearch={onSearch} phoneDocuments={phoneDocuments} />
       {syncDetails && <Modal label="Синхронизация" className="sync-details stack" onClose={() => setSyncDetails(false)}>
         <h2>{safety.label}</h2>
         <p>{safety.title}</p>
@@ -365,19 +379,24 @@ function AppHeader({ data, route, sceneId, safety, onSearch }: { data: ProjectDa
   )
 }
 
-function WorkspaceTabs({ className, route, inbox, onSearch, mobile }: { className: string; route: Route; inbox: number; onSearch: () => void; mobile?: boolean }) {
+function WorkspaceTabs({ className, route, inbox, onSearch, phoneDocuments }: { className: string; route: Route; inbox: number; onSearch: () => void; phoneDocuments?: boolean }) {
+  const tabs = phoneDocuments ? TABS.map((tab) => tab.view === 'board' ? { view: 'chapters' as const, label: 'Главы', ico: 'note' } : tab) : TABS
+  const navigate = async (view: Route['view']) => {
+    if (route.view === 'text' && view !== 'text' && session.flushEditor && !(await session.flushEditor())) return
+    go(view === 'text' ? { view: 'text', resume: true } : { view } as Route)
+  }
   return (
     <nav className={className} aria-label="Разделы книги">
-        {TABS.map((t) => (
+        {tabs.map((t) => (
           <button
             key={t.view}
-            aria-current={route.view === t.view || (t.view === 'text' && route.view === 'chapters') || (t.view === 'characters' && route.view === 'lore') ? 'page' : undefined}
-            onClick={() => go(t.view === 'text' ? { view: 'text', resume: true } : { view: t.view } as Route)}
+            aria-current={route.view === t.view || (!phoneDocuments && t.view === 'text' && route.view === 'chapters') || (t.view === 'characters' && route.view === 'lore') ? 'page' : undefined}
+            onClick={() => void navigate(t.view)}
           >
             <span className="tab-ico">
               <Icon name={t.ico} />
             </span>
-            <span className="tab-label">{mobile && t.view === 'board' ? 'Сюжет' : t.label}</span>
+            <span className="tab-label">{t.label}</span>
           </button>
         ))}
         <button className="tab-aux hide-on-phone" title={`Поиск по истории${hotkey(' (⌘/Ctrl + Shift + F)')}`} onClick={onSearch}>
@@ -386,7 +405,7 @@ function WorkspaceTabs({ className, route, inbox, onSearch, mobile }: { classNam
           </span>
           <span className="tab-label">Поиск</span>
         </button>
-        <button className="tab-aux" aria-current={route.view === 'inbox' ? 'page' : undefined} title="Заметки и быстрые мысли" onClick={() => go({ view: 'inbox' })}>
+        <button className="tab-aux" aria-current={route.view === 'inbox' ? 'page' : undefined} title="Заметки и быстрые мысли" onClick={() => void navigate('inbox')}>
           <span className="tab-ico">
             <Icon name="inbox" />
           </span>

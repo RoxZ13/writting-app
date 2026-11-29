@@ -19,7 +19,7 @@ import { openWorkspaceTab } from './helpers'
 
 // These scenarios exercise the existing board layout with its preference selected.
 test.beforeEach(async ({ page }) => {
-  await page.addInitScript(() => localStorage.setItem('manuscript.boardView', 'columns'))
+  await page.addInitScript(() => localStorage.setItem('manuscript.planLayout', 'columns'))
 })
 
 /**

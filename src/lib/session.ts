@@ -69,7 +69,7 @@ export const hotkey = (hint: string) => (isTouch() ? '' : hint)
 
 /** The board layout, chosen in Settings. */
 export type BoardLayout = 'montage' | 'columns' | 'line'
-const BOARD_KEY = 'manuscript.boardView'
+const BOARD_KEY = 'manuscript.planLayout'
 export function getBoardLayout(): BoardLayout {
   try {
     const saved = localStorage.getItem(BOARD_KEY)

@@ -24,7 +24,7 @@ import { SyncTextReview } from '../components/SyncTextReview'
 import { StorageDiagnostics } from '../components/StorageDiagnostics'
 
 /** Settings of the app itself (not of a book): look, devices, installing, backup. */
-export function SettingsView({ sync, showVersions }: { sync: SyncStatus; showVersions?: boolean }) {
+export function SettingsView({ sync, showVersions, phoneDocuments }: { sync: SyncStatus; showVersions?: boolean; phoneDocuments: boolean }) {
   const iosBuild = navigator.userAgent.match(/\bManuscriptIOS\/([\d.]+)(?:\s|$)/)?.[1]
   const macBuild = navigator.userAgent.match(/\bManuscriptMac\/([\d.]+)(?:\s|$)/)?.[1]
   const [theme, setTheme] = useState<Theme>(getTheme)
@@ -113,7 +113,7 @@ export function SettingsView({ sync, showVersions }: { sync: SyncStatus; showVer
         <TypoControls />
       </section>
 
-      <section className="card settings-section stack">
+      {!phoneDocuments && <section className="card settings-section stack">
         <h3>Как планировать</h3>
         <div className="typo-row">
           <span className="typo-label">Доска</span>
@@ -138,7 +138,7 @@ export function SettingsView({ sync, showVersions }: { sync: SyncStatus; showVer
             ))}
           </div>
         </div>
-      </section>
+      </section>}
 
       {remoteSyncAllowed() ? (
         <>

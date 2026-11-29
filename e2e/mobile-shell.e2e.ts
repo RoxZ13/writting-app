@@ -3,7 +3,7 @@ import { aliveRows, openChapterProgress, openWorkspaceTab, setChapterMaximum, st
 
 // These scenarios exercise the existing board layout with its preference selected.
 test.beforeEach(async ({ page }) => {
-  await page.addInitScript(() => localStorage.setItem('manuscript.boardView', 'columns'))
+  await page.addInitScript(() => localStorage.setItem('manuscript.planLayout', 'columns'))
 })
 
 async function setKeyboardViewport(page: Page, open: boolean, offsetTop = 0) {
@@ -27,9 +27,10 @@ test('the mobile shell behaves like an app surface', async ({ page }, info) => {
 
   await startStory(page)
   const tabs = page.locator('.tabs-mobile')
-  await expect(tabs).toBeHidden()
-  await openWorkspaceTab(page, 'Доска')
   await expect(tabs).toBeVisible()
+  await expect(tabs.getByRole('button', { name: 'Главы' })).toBeVisible()
+  await tabs.getByRole('button', { name: 'Главы' }).click()
+  await expect(page.getByRole('heading', { name: 'Главы', exact: true })).toBeVisible()
   await expect(tabs.getByText('Заметки', { exact: true })).toBeVisible()
 })
 
@@ -79,7 +80,7 @@ test('the status-bar inset leaves room for the book title and the writer toolbar
   })).toBeGreaterThan(100)
   await assertBarsFit()
   const counterBox = (await meter.boundingBox())!
-  expect(counterBox.y + counterBox.height).toBeGreaterThan(page.viewportSize()!.height - 64)
+  expect(counterBox.y + counterBox.height).toBeLessThanOrEqual((await page.locator('.tabs-mobile').boundingBox())!.y)
 
   await setKeyboardViewport(page, true)
   await expect(header).toHaveCSS('position', 'relative')
@@ -119,25 +120,27 @@ test('writing mode keeps the text and Done, saves, then restores navigation', as
   await page.keyboard.insertText('Чистая страница для новой главы.')
   await expect(page.locator('.volume-counter')).toBeHidden()
   await toolbar.getByRole('button', { name: 'Готово' }).click()
-  await expect(page.locator('.tabs-mobile')).toBeHidden()
+  await expect(page.locator('.tabs-mobile')).toBeVisible()
   await expect(toolbar.getByRole('button', { name: 'Ещё' })).toBeVisible()
   await waitTextInDb(page, 'Чистая страница для новой главы.')
 })
 
-test('notes open with a short list and a separate composer', async ({ page }) => {
+test('notes have a plain composer and secondary management actions', async ({ page }) => {
   await startStory(page)
   await page.goto('/#/inbox')
-  await expect(page.getByRole('textbox', { name: 'Текст заметки' })).toHaveCount(0)
   await page.getByRole('button', { name: '+ Заметка' }).click()
   const text = page.getByRole('textbox', { name: 'Текст заметки' })
   await text.fill('Первая строка\nВторая строка')
-  await page.getByRole('button', { name: 'Сохранить', exact: true }).click()
-  await expect(page.locator('.note-item')).toContainText('Вторая строка')
-  await expect(text).toHaveCount(0)
-  await page.locator('.note-item').getByRole('button', { name: 'Разобрать' }).click()
+  await page.getByRole('button', { name: 'Во входящие', exact: true }).click()
+  const note = page.locator('.note-item')
+  await expect(note).toContainText('Вторая строка')
+  await expect(note.getByRole('button', { name: 'В архив' })).toBeHidden()
+  await note.getByLabel('Действия с заметкой').click()
+  await expect(note.getByRole('button', { name: 'Сделать маячком' })).toHaveCount(0)
+  await note.getByRole('button', { name: 'Редактировать' }).click()
   await text.fill('Уточнённая мысль')
-  await text.blur()
-  await expect.poll(async () => (await aliveRows<any>(page, 'notes')).some((note) => note.text === 'Уточнённая мысль')).toBe(true)
+  await page.getByRole('button', { name: 'Сохранить', exact: true }).click()
+  await expect(note).toContainText('Уточнённая мысль')
 })
 
 test('changing the manuscript font keeps paragraph spacing fixed and the redundant title hidden', async ({ page, isMobile }) => {
@@ -186,37 +189,18 @@ test('chapter progress keeps plan controls in a separate sheet on phones', async
   await expect(goals.locator('details[open]').getByLabel('Максимум, знаков')).toBeVisible()
 })
 
-test('the phone board starts with the next writing action, not repeated headings', async ({ page }, info) => {
-  test.skip(info.project.name === 'desktop', 'phone hierarchy only')
-  await startStory(page)
-  await openWorkspaceTab(page, 'Доска')
-
-  const resume = page.locator('.continue-card')
-  const structure = page.locator('.timeline')
+test('the phone navigator opens a chapter with one tap and offers to resume the last edit', async ({ page, isMobile }) => {
+  test.skip(!isMobile, 'phone navigator')
+  const editor = await startStory(page)
+  await editor.fill('Текст в первой главе.')
+  await page.locator('.tabs-mobile').getByRole('button', { name: 'Главы' }).click()
+  const resume = page.getByRole('button', { name: /Продолжить писать/ })
+  const document = page.locator('.chapter-documents').getByRole('button', { name: 'Глава 1', exact: true })
   await expect(resume).toBeVisible()
-  await expect(structure).toBeVisible()
-  const resumeBox = await resume.boundingBox()
-  const structureBox = await structure.boundingBox()
-  expect(resumeBox).not.toBeNull()
-  expect(structureBox).not.toBeNull()
-  expect(resumeBox!.y).toBeLessThan(structureBox!.y)
-  await expect(page.getByRole('heading', { name: 'Доска' })).toHaveClass(/sr-only/)
-})
-
-test('a chapter with one text opens the editor in one tap', async ({ page }, info) => {
-  test.skip(info.project.name === 'desktop', 'phone navigation only')
-  await startStory(page)
-  await openWorkspaceTab(page, 'Доска')
-  const add = page.getByPlaceholder('Новая сцена').first()
-  await add.fill('Цельная глава')
-  await add.press('Enter')
-
-  await expect(page.locator('.tl-scene').filter({ hasText: 'Цельная глава' })).toHaveCount(0)
-  const chapter = page.locator('.tl-chapter').filter({ hasText: 'Глава 1' }).locator('.tl-head')
-  await expect(chapter.locator('.tl-caret')).toHaveText('→')
-  await chapter.click()
-  await expect(page.locator('.ProseMirror')).toBeVisible()
-  await expect.poll(() => page.evaluate(() => location.hash)).toMatch(/#\/text\//)
+  await expect(document).toBeVisible()
+  expect((await resume.boundingBox())!.y).toBeLessThan((await document.boundingBox())!.y)
+  await document.click()
+  await expect(editor).toHaveText('Текст в первой главе.')
 })
 
 test('the chapter navigator does not add a scene level to a whole chapter', async ({ page }, info) => {

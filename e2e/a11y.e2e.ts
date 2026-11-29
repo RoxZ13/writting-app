@@ -8,7 +8,7 @@ import { asFile, smallBook } from './volume-helpers'
 
 // These scenarios also cover the existing layout as an explicit preference.
 test.beforeEach(async ({ page }) => {
-  await page.addInitScript(() => localStorage.setItem('manuscript.boardView', 'columns'))
+  await page.addInitScript(() => localStorage.setItem('manuscript.planLayout', 'columns'))
 })
 
 /**
@@ -158,7 +158,7 @@ const criticals = (found: Found[]) => found.filter((f) => f.impact === 'critical
 // After the labelling pass (audit P1-5) the list is empty: every screen below must have no critical violation.
 const KNOWN_CRITICAL: Record<string, string[]> = { desktop: [], phone: [], iphone: [] }
 
-type Screen = { name: string; extras?: boolean; open: (page: Page) => Promise<void> }
+type Screen = { name: string; extras?: boolean; desktop?: boolean; open: (page: Page) => Promise<void> }
 const SCREENS: Screen[] = [
   {
     name: 'text view',
@@ -169,8 +169,16 @@ const SCREENS: Screen[] = [
   },
   {
     name: 'board',
+    desktop: true,
     open: async (page) => {
       await ensureBoard(page)
+    },
+  },
+  {
+    name: 'Главы',
+    open: async (page) => {
+      await page.goto('/#/chapters')
+      await expect(page.locator('.document-library')).toBeVisible()
     },
   },
   {
@@ -231,7 +239,7 @@ const SCREENS: Screen[] = [
     name: 'быстрая запись (Ctrl+J)',
     open: async (page) => {
       await page.goto('/#/board')
-      await expect(page.locator('.board, .timeline')).toBeVisible()
+      await expect(page.locator('.board, .timeline, .document-library')).toBeVisible()
       await page.keyboard.press('Control+j')
       await expect(page.getByRole('dialog', { name: 'Быстрая запись' })).toBeVisible()
     },
@@ -240,7 +248,7 @@ const SCREENS: Screen[] = [
     name: 'поиск по истории (Ctrl+Shift+F)',
     open: async (page) => {
       await page.goto('/#/board')
-      await expect(page.locator('.board, .timeline')).toBeVisible()
+      await expect(page.locator('.board, .timeline, .document-library')).toBeVisible()
       await page.keyboard.press('Control+Shift+f')
       await expect(page.getByRole('dialog', { name: 'Поиск по истории' })).toBeVisible()
     },
@@ -258,6 +266,7 @@ const SCREENS: Screen[] = [
   },
   {
     name: 'карточка сцены на доске',
+    desktop: true,
     open: async (page) => {
       await page.goto('/#/board')
       await openSceneCard(page)
@@ -277,6 +286,7 @@ test('axe: welcome screen', async ({ page }, testInfo) => {
 for (const screen of SCREENS) {
   test(`axe: ${screen.name}`, async ({ page }, testInfo) => {
     const project = testInfo.project.name
+    test.skip(!!screen.desktop && project !== 'desktop', 'desktop planning board')
     await seedStory(page, { extras: screen.extras })
     await screen.open(page)
     const found = await scan(page, project, screen.name)
@@ -330,6 +340,7 @@ test.describe('keyboard only', () => {
 
   test('board: a scene card is reachable with Tab, and Enter opens it (B-017 fixed)', async ({ page }, testInfo) => {
     const project = testInfo.project.name
+    test.skip(project !== 'desktop', 'desktop planning board')
     // B-017 (fixed): on the desktop board a card is a dnd-kit draggable; Enter opens the scene, Space starts a keyboard drag.
     await seedStory(page)
     await page.goto('/#/board')
@@ -397,7 +408,7 @@ test.describe('dialogs', () => {
   test('quick capture is a real modal dialog: inert page behind, focus inside, Escape closes, focus returns', async ({ page }) => {
     await seedStory(page)
     await page.goto('/#/board')
-    await expect(page.locator('.board, .timeline')).toBeVisible()
+    await expect(page.locator('.board, .timeline, .document-library')).toBeVisible()
     await page.keyboard.press('Control+j')
     const dialog = page.getByRole('dialog', { name: 'Быстрая запись' })
     await expect(dialog).toBeVisible()

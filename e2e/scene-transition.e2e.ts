@@ -26,8 +26,8 @@ async function openTransition(page: Page, mobile: boolean, chapterTitle: string)
 }
 
 test('a board transition saves ideas as a question or inserts the chosen scene with undo', async ({ page, isMobile }) => {
-  if (isMobile) await page.setViewportSize({ width: 375, height: 812 })
-  await page.addInitScript(() => localStorage.setItem('manuscript.boardView', 'columns'))
+  test.skip(isMobile, 'desktop planning board')
+  await page.addInitScript(() => localStorage.setItem('manuscript.planLayout', 'columns'))
   await page.goto('/')
   await page.locator('input[type="file"][accept*="docx"]').setInputFiles(asFile('small.txt', smallBook().text))
   await page.getByRole('dialog', { name: 'Импорт истории' }).getByRole('button', { name: 'Импортировать' }).click()

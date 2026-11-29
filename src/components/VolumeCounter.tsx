@@ -4,15 +4,15 @@ import { patch } from '../db/repo'
 import { platformOf } from '../lib/platforms'
 import { formatChars, formatWords } from '../lib/text'
 import { Modal } from '../lib/ui'
-import { bookWritingProgress, chapterVolumeNote, chapterWritingProgress, showManuscriptVolume } from '../lib/writing-progress'
+import { bookWritingProgress, chapterVolumeNote, chapterWritingProgress, isChapterDraftComplete, showManuscriptVolume } from '../lib/writing-progress'
 
 const number = (n: number) => n.toLocaleString('ru-RU', { maximumFractionDigits: 0 })
 const sheets = (n: number) => n.toLocaleString('ru-RU', { maximumFractionDigits: 2 })
 const amount = (chars: number, target?: number) => target ? `${number(chars)} из ${formatChars(target)}` : formatChars(chars)
 
-export function VolumeCounter({ project, chapter, scene, scenes, bookScenes, chapters, liveChars, wholeChapter, open, setOpen, hidden }: {
+export function VolumeCounter({ project, chapter, scene, scenes, bookScenes, chapters, liveChars, open, setOpen, hidden }: {
   project: Project; chapter?: Chapter; scene: Scene; scenes: Scene[]; bookScenes: Scene[]; chapters: Chapter[]
-  liveChars: number; wholeChapter: boolean; open: boolean; setOpen: (open: boolean) => void; hidden: boolean
+  liveChars: number; open: boolean; setOpen: (open: boolean) => void; hidden: boolean
 }) {
   const root = useRef<HTMLDivElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
@@ -45,6 +45,7 @@ export function VolumeCounter({ project, chapter, scene, scenes, bookScenes, cha
   const firstCount = chapter ? progress.chars : liveChars
   const words = chapter ? scenes.reduce((sum, item) => sum + item.wordCount, 0) : scene.wordCount
   const chapterAmount = amount(firstCount, chapter ? progress.target : undefined)
+  const finished = chapter && isChapterDraftComplete(chapter, scenes)
   return (
     <div className="volume-counter" ref={root}>
       {enabled && <button ref={trigger} type="button" className="volume-trigger" onClick={() => setOpen(!open)} aria-label={`Объём текста: ${chapterAmount}`} aria-expanded={open} aria-haspopup="dialog">
@@ -62,8 +63,8 @@ export function VolumeCounter({ project, chapter, scene, scenes, bookScenes, cha
         </dl>
         <div className="row volume-actions">
           <button className="btn sm ghost" onClick={() => setGoals(true)}>Цели</button>
-          {chapter && <button className="btn sm ghost" onClick={() => void patch<Scene>('scenes', scene.id, { status: scene.status === 'done' ? (liveChars ? 'written' : 'draft') : 'done' })}>
-            {scene.status === 'done' ? `Вернуть ${wholeChapter ? 'главу' : 'сцену'} в работу` : `Отметить ${wholeChapter ? 'главу' : 'эту сцену'} готовой`}
+          {chapter && <button className="btn sm ghost" onClick={() => void patch<Chapter>('chapters', chapter.id, { draftComplete: !finished })}>
+            {finished ? 'Вернуть главу в работу' : 'Отметить главу готовой'}
           </button>}
         </div>
       </section>}

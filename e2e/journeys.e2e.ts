@@ -1,4 +1,4 @@
-import { expect, test, type Locator, type Page } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
 import fs from 'node:fs'
 import { aliveRows, allTexts, dbAll, docText, firstSceneId, openChapterPlan, openWorkspaceTab, startStory, typeInEditor, waitSaveTick, waitTextInDb, wordsIn } from './helpers'
 
@@ -6,7 +6,7 @@ test.setTimeout(45_000)
 
 // These scenarios also cover the existing layout as an explicit preference.
 test.beforeEach(async ({ page }) => {
-  await page.addInitScript(() => localStorage.setItem('manuscript.boardView', 'columns'))
+  await page.addInitScript(() => localStorage.setItem('manuscript.planLayout', 'columns'))
 })
 
 /**
@@ -26,20 +26,6 @@ async function addSceneOnBoard(page: Page, title: string, nth = 0) {
   await page.keyboard.type(title)
   await page.keyboard.press('Enter')
   await expect.poll(async () => (await aliveRows<any>(page, 'scenes')).some((scene) => scene.title === title)).toBe(true)
-}
-
-async function hold(locator: Locator) {
-  await locator.dispatchEvent('pointerdown', { pointerType: 'touch', clientX: 180, clientY: 300 })
-  await locator.page().waitForTimeout(480)
-  await locator.dispatchEvent('pointerup', { pointerType: 'touch', clientX: 180, clientY: 300 })
-}
-
-async function openOnlySceneCard(page: Page, chapterName = 'Глава 1') {
-  const chapter = page.locator('.tl-chapter').filter({ hasText: chapterName }).locator('.tl-head')
-  await hold(chapter)
-  const actions = page.getByRole('dialog', { name: `Действия с главой «${chapterName}»` })
-  await actions.getByRole('button', { name: 'Карточка текста' }).click()
-  return page.getByRole('dialog', { name: 'Сцена' })
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -78,20 +64,15 @@ test.describe('2. close-tab guard', () => {
 
 // ---------------------------------------------------------------------------------------------
 test.describe('3. board basics', () => {
-  test('add a scene and go to writing it without an extra step on a phone', async ({ page, isMobile }) => {
+  test('add a scene on the board and open it for writing', async ({ page, isMobile }) => {
+    test.skip(isMobile, 'desktop planning board')
     await startStory(page)
     await board(page)
     await addSceneOnBoard(page, 'Погоня в тумане')
-    if (isMobile) {
-      await page.locator('.tl-chapter').filter({ hasText: 'Глава 1' }).locator('.tl-head').click()
-    } else {
-      const card = page.locator('.card-scene').filter({ hasText: 'Погоня в тумане' })
-      await card.click()
-      const sheet = page.getByRole('dialog', { name: 'Сцена' })
-      await expect(sheet).toBeVisible()
-      await expect(sheet.locator('.sheet-title')).toBeVisible()
-      await sheet.getByRole('button', { name: /Писать эту сцену/ }).click()
-    }
+    await page.locator('.card-scene').filter({ hasText: 'Погоня в тумане' }).click()
+    const sheet = page.getByRole('dialog', { name: 'Сцена' })
+    await expect(sheet.locator('.sheet-title')).toBeVisible()
+    await sheet.getByRole('button', { name: /Писать эту сцену/ }).click()
     await expect(page).toHaveURL(/#\/text\/.+/)
     const editor = page.locator('.ProseMirror')
     await expect(editor).toBeVisible()
@@ -160,19 +141,6 @@ test.describe('4. drag a scene to another chapter', () => {
     await expect(page.locator('.column:not(.pool)').nth(1).locator('.card-scene').filter({ hasText: 'Сцена А' })).toBeVisible()
   })
 
-  test('4b. phone: a scene is moved with «Где стоит» in its card', async ({ page, isMobile }) => {
-    test.skip(!isMobile, 'desktop moves by dragging, see above')
-    await startStory(page)
-    await board(page)
-    await addSceneOnBoard(page, 'Сцена А')
-    await page.getByRole('button', { name: '+ Глава' }).click()
-    const sheet = await openOnlySceneCard(page)
-    const chapters = (await aliveRows<any>(page, 'chapters')).filter((c) => !c.pool).sort((a, b) => a.order - b.order)
-    await sheet.getByLabel('Где стоит').selectOption(chapters[1].id)
-    await expect
-      .poll(async () => (await aliveRows<any>(page, 'scenes')).find((s) => s.title === 'Сцена А')?.chapterId)
-      .toBe(chapters[1].id)
-  })
 })
 
 // ---------------------------------------------------------------------------------------------
@@ -224,23 +192,6 @@ test.describe('5. board undo', () => {
     expect((await sceneChapters(page)).a.chapterId).toBe(before.chapters[1].id)
   })
 
-  test('5c. touch: moving a scene with «Где стоит» is undone from the toast «Отменить»', async ({ page, isMobile }) => {
-    test.skip(!isMobile, 'desktop undoes with Ctrl+Z, see above')
-    await startStory(page)
-    await board(page)
-    await addSceneOnBoard(page, 'Сцена А')
-    await page.getByRole('button', { name: '+ Глава' }).click()
-    const sheet = await openOnlySceneCard(page)
-    const chapters = (await aliveRows<any>(page, 'chapters')).filter((c) => !c.pool).sort((a, b) => a.order - b.order)
-    await sheet.getByLabel('Где стоит').selectOption(chapters[1].id)
-    await expect
-      .poll(async () => (await aliveRows<any>(page, 'scenes')).find((s) => s.title === 'Сцена А')?.chapterId)
-      .toBe(chapters[1].id)
-    await page.locator('.toast-undo').click()
-    await expect
-      .poll(async () => (await aliveRows<any>(page, 'scenes')).find((s) => s.title === 'Сцена А')?.chapterId, { timeout: 4000 })
-      .toBe(chapters[0].id)
-  })
 })
 
 // ---------------------------------------------------------------------------------------------
@@ -248,24 +199,22 @@ const notesAlive = (page: Page) => aliveRows<any>(page, 'notes')
 
 async function openCapture(page: Page, isMobile: boolean) {
   if (isMobile) {
-    // The phone has no keyboard shortcut: the round ⚡ button on every screen but the text.
-    await board(page)
-    await page.getByRole('button', { name: 'Быстрая запись' }).click()
+    await page.getByRole('button', { name: '+ Заметка', exact: true }).click()
   } else {
     await page.locator('.ProseMirror').click()
     await page.keyboard.press('Control+j')
   }
-  const dlg = page.getByRole('dialog', { name: 'Быстрая запись' })
+  const dlg = page.getByRole('dialog', { name: isMobile ? 'Быстрая заметка' : 'Быстрая запись' })
   await expect(dlg).toBeVisible()
   return dlg
 }
 
 test.describe('6. quick capture', () => {
-  test('one thought saved with Ctrl+Enter (phone: «Сохранить») makes exactly one note', async ({ page, isMobile }) => {
+  test('one thought saved with Ctrl+Enter or the phone send button makes exactly one note', async ({ page, isMobile }) => {
     await startStory(page)
     const dlg = await openCapture(page, isMobile)
     await page.keyboard.type('Герой боится высоты')
-    if (isMobile) await dlg.getByRole('button', { name: 'Сохранить' }).dblclick() // a nervous double tap
+    if (isMobile) await dlg.getByRole('button', { name: 'Во входящие', exact: true }).dblclick() // a nervous double tap
     else await page.keyboard.press('Control+Enter')
     await expect(dlg).toBeHidden()
     await expect.poll(async () => (await notesAlive(page)).length).toBe(1)

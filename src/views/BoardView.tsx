@@ -55,7 +55,7 @@ import { go } from '../lib/router'
 import { getBoardLayout } from '../lib/session'
 import { Icon } from '../components/Icon'
 import { offerUndo, once, redo, toastUndo, undo, undoable, undoKey } from '../lib/undo'
-import { chapterWritingProgress, showManuscriptVolume } from '../lib/writing-progress'
+import { chapterWritingProgress, isChapterDraftComplete, showManuscriptVolume } from '../lib/writing-progress'
 import { ChapterVolumeIndicator } from '../components/VolumeCounter'
 import type { SceneOrderConflict } from '../lib/scene-order'
 import { eventMomentOf } from '../lib/chronology'
@@ -120,7 +120,6 @@ export function BoardView({ data }: { data: ProjectData }) {
   const [orderSceneId, setOrderSceneId] = useState<string | null>(null)
   const [placementSceneId, setPlacementSceneId] = useState<string | null>(null)
   const [openPremise, setOpenPremise] = useState(false)
-  const montagePool = useRef<HTMLDetailsElement>(null)
   const [moveConflict, setMoveConflict] = useState<SceneOrderConflict | null>(null)
   const [chapterDestination, setChapterDestination] = useState<{ id: string }>()
   const [transitionFrom, setTransitionFrom] = useState<string | null>(null)
@@ -129,12 +128,6 @@ export function BoardView({ data }: { data: ProjectData }) {
   const transitionCandidates = [...data.scenes, ...data.pool.scenes].filter((scene) => !isPlaceholder(scene, data))
   const canPlanTransition = (id: string) => transitionCandidates.length > 1
     || (transitionCandidates.length === 1 && transitionCandidates[0].id !== id)
-  const startScene = () => {
-    const pool = montagePool.current
-    if (!pool) return
-    pool.open = true
-    pool.querySelector('input')?.focus()
-  }
   const closePremise = () => {
     const field = document.activeElement
     if (field instanceof HTMLElement && field.closest('.montage-premise-sheet')) field.blur()
@@ -321,12 +314,13 @@ export function BoardView({ data }: { data: ProjectData }) {
       {phone && view !== 'montage' && <h1 className="sr-only">Доска</h1>}
       {phone && view !== 'montage' && <ContinueCard data={data} />}
       <div className={`board-bar ${phone && !filters && view !== 'montage' ? 'phone-empty' : ''}`}>
-        {(!phone || view === 'montage') && <h1>{touchMontage ? 'Сюжет' : 'Доска'}</h1>}
+        {(!phone || view === 'montage') && <h1>{view === 'montage' ? 'План сюжета' : 'Доска'}</h1>}
+        {view === 'montage' && <button className="btn ghost planning-premise" onClick={() => setOpenPremise(true)}><Icon name="note" size={17} /> Замысел</button>}
         {/* Filters only once there is something to filter; «+ линия» is always there. */}
         {filters && view !== 'montage' && <span className="lens-label hide-sm">Показать:</span>}
         <details className={`board-filter-fold ${filters ? 'has-filters' : ''}`} open={view !== 'montage' && (!phone || !filters) ? true : undefined}>
           <summary>
-            {view === 'montage' ? <><Icon name="plan" size={16} /><span>{lens.kind !== 'all' ? lensTitle : filters ? 'Фильтры' : 'Линии'}</span><Icon name="down" size={14} /></>
+            {view === 'montage' ? <><Icon name="plan" size={16} /><span>{lens.kind !== 'all' ? lensTitle : 'Линии и фильтры'}</span><Icon name="down" size={14} /></>
               : <><span>Фильтры</span><span className="muted">{lensTitle}</span></>}
           </summary>
           <div className={`seg lens ${filters ? '' : 'bare'}`}>
@@ -397,12 +391,12 @@ export function BoardView({ data }: { data: ProjectData }) {
           )}
           </div>
         </details>
-        <PlanLock data={data} />
+        {view !== 'montage' && <PlanLock data={data} />}
       </div>
 
       <AskLock data={data} />
       {fromHeroes && <HeroBranches data={data} onClose={() => setFromHeroes(false)} />}
-      {!touchMontage && <Essence project={data.project} />}
+      {view !== 'montage' && <Essence project={data.project} />}
 
       {lens.kind === 'markers' && (
         <div className="lens-note">
@@ -445,13 +439,12 @@ export function BoardView({ data }: { data: ProjectData }) {
             <BoardMontage
               key={data.project.id}
               data={data}
-              touch={touchMontage}
               chapterDestination={chapterDestination}
               dim={(scene) => dims(lens, scene, data)}
               onOpenEvent={(id) => { setEventSceneId(id); setOpenScene(id) }}
               renderChapter={renderChapter}
               renderPool={() => (
-                <details ref={montagePool} className="montage-pool" open={!touchMontage || data.pool.scenes.length > 0 || !data.scenes.some((item) => !isPlaceholder(item, data)) ? true : undefined}>
+                <details className="montage-pool" open={!touchMontage || data.pool.scenes.length > 0 || !data.scenes.some((item) => !isPlaceholder(item, data)) ? true : undefined}>
                   <summary><Icon name="inbox" size={18} />Пока без места
                     {data.pool.scenes.length > 0 && <span className="small muted">{formatScenes(data.pool.scenes.length)}</span>}
                     <Icon name="down" size={14} />
@@ -460,8 +453,6 @@ export function BoardView({ data }: { data: ProjectData }) {
                 </details>
               )}
               onAddChapter={() => newChapter(data)}
-              onOpenPremise={() => setOpenPremise(true)}
-              onStartScene={startScene}
             />
           ) : (
             <div className="board">
@@ -479,7 +470,7 @@ export function BoardView({ data }: { data: ProjectData }) {
         </DndContext>
       )}
 
-      {openPremise && <Modal label="Замысел" className="montage-premise-sheet" onClose={closePremise}>
+      {openPremise && <Modal label="Замысел" className="planning-premise-dialog" onClose={closePremise}>
         <div className="stack">
           <h2>Замысел</h2>
           <EssenceFields project={data.project} />
@@ -637,6 +628,52 @@ function Column({
     )
   }
   const edit = (label: string, changes: Partial<Chapter>) => void undoable(label, () => patch<Chapter>('chapters', chapter.id, changes))
+  const [toolsOpen, setToolsOpen] = useState(false)
+  const chapterTools = <>
+      <label className="menu-field" style={{ padding: '4px 10px 8px' }}>
+        <span>Дедлайн главы</span>
+        <input
+          className="input"
+          type="date"
+          defaultValue={chapter.deadline ?? ''}
+          onChange={(e) => edit('дедлайн главы', { deadline: e.target.value || undefined })}
+        />
+      </label>
+      <button onClick={() => edit(locked ? 'открепление главы' : 'фиксация главы', { locked: !locked || undefined })}>
+        {locked ? 'Открепить главу' : 'Зафиксировать главу'}
+      </button>
+      <button onClick={() => edit('готовность главы', { draftComplete: !isChapterDraftComplete(chapter, scenes) })}>
+        {isChapterDraftComplete(chapter, scenes) ? 'Вернуть главу в работу' : 'Отметить главу дописанной'}
+      </button>
+      <button onClick={onAddAfter}>+ Новая глава после этой</button>
+      {!locked && (
+        <>
+          <button onClick={() => onMove(-1)}>← Сдвинуть левее</button>
+          <button onClick={() => onMove(1)}>Сдвинуть правее →</button>
+        </>
+      )}
+      {!isFirst && !locked && !data.chapters[data.chapterIndex.get(chapter.id)! - 1]?.locked && (
+        <button
+          onClick={() =>
+            void undoable('склейка глав', () => mergeIntoPrevious(chapter.id)).then(() => toastUndo('Сцены перенесены в предыдущую главу'))
+          }
+        >
+          Склеить с предыдущей главой
+        </button>
+      )}
+      {!locked && (
+        <button
+          className="danger"
+          onClick={() =>
+            confirm(`Удалить «${chapter.title}» вместе со сценами (${scenes.length})?`) &&
+            void undoable('удаление главы', () => deleteChapter(chapter.id)).then(() => toastUndo('Глава удалена'))
+          }
+        >
+          Удалить главу
+        </button>
+      )}
+
+  </>
   return (
     <section ref={setNodeRef} data-chapter-id={chapter.id} aria-label={montage ? chapter.title : undefined} className={`column ${focused ? 'montage-focused' : ''} ${isOver ? 'over' : ''} ${folded ? 'folded' : ''} ${locked ? 'locked' : ''}`}
       style={chapterDrag ? { transform: CSS.Translate.toString(transform), transition, opacity: isDragging ? 0.35 : undefined } : undefined}>
@@ -661,52 +698,19 @@ function Column({
               </span>
             )}
           </span>
-          <details className="menu">
-            <summary className="icon-btn" aria-label="Действия с главой">
+          {montage ? <>
+            <button type="button" className="icon-btn" aria-label="Действия с главой" onClick={() => setToolsOpen(true)}>
               <Icon name="more" size={18} />
-            </summary>
-            <div className="menu-list card">
-              <label className="menu-field" style={{ padding: '4px 10px 8px' }}>
-                <span>Дедлайн главы</span>
-                <input
-                  className="input"
-                  type="date"
-                  defaultValue={chapter.deadline ?? ''}
-                  onChange={(e) => edit('дедлайн главы', { deadline: e.target.value || undefined })}
-                />
-              </label>
-              <button onClick={() => edit(locked ? 'открепление главы' : 'фиксация главы', { locked: !locked || undefined })}>
-                {locked ? 'Открепить главу' : 'Зафиксировать главу'}
-              </button>
-              <button onClick={onAddAfter}>+ Новая глава после этой</button>
-              {!locked && (
-                <>
-                  <button onClick={() => onMove(-1)}>← Сдвинуть левее</button>
-                  <button onClick={() => onMove(1)}>Сдвинуть правее →</button>
-                </>
-              )}
-              {!isFirst && !locked && !data.chapters[data.chapterIndex.get(chapter.id)! - 1]?.locked && (
-                <button
-                  onClick={() =>
-                    void undoable('склейка глав', () => mergeIntoPrevious(chapter.id)).then(() => toastUndo('Сцены перенесены в предыдущую главу'))
-                  }
-                >
-                  Склеить с предыдущей главой
-                </button>
-              )}
-              {!locked && (
-                <button
-                  className="danger"
-                  onClick={() =>
-                    confirm(`Удалить «${chapter.title}» вместе со сценами (${scenes.length})?`) &&
-                    void undoable('удаление главы', () => deleteChapter(chapter.id)).then(() => toastUndo('Глава удалена'))
-                  }
-                >
-                  Удалить главу
-                </button>
-              )}
-            </div>
-          </details>
+            </button>
+            {toolsOpen && <Modal label={`Действия с главой «${chapter.title}»`} className="planning-chapter-dialog stack" onClose={() => setToolsOpen(false)}>
+              <h2>{chapter.title}</h2>
+              {chapterTools}
+              <button className="btn" onClick={() => setToolsOpen(false)}>Готово</button>
+            </Modal>}
+          </> : <details className="menu">
+            <summary className="icon-btn" aria-label="Действия с главой"><Icon name="more" size={18} /></summary>
+            <div className="menu-list card">{chapterTools}</div>
+          </details>}
         </div>
         {touchMontage && locked && <div className="montage-chapter-lock">
           <span>Глава зафиксирована</span>
@@ -719,7 +723,8 @@ function Column({
           value={chapter.goal}
           onSave={(goal) => edit('цель главы', { goal })}
         />}
-        {(!touchMontage || !folded) && <BoardChapterProgress data={data} chapter={chapter} scenes={scenes} touchMontage={touchMontage} />}
+        {montage && isChapterDraftComplete(chapter, scenes) && <span className="column-draft-complete small muted">✓ Дописана</span>}
+        {(!touchMontage || !folded) && !montage && <BoardChapterProgress data={data} chapter={chapter} scenes={scenes} touchMontage={touchMontage} />}
         {(!touchMontage || !folded) && deadlineText(chapter.deadline) && (
           <div className={`deadline column-deadline ${deadlineText(chapter.deadline)!.late ? 'late' : ''}`}>
             <Icon name="clock" size={13} /> {deadlineText(chapter.deadline)!.text}

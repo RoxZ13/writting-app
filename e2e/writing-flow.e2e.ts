@@ -1,5 +1,5 @@
 import { expect, test, type Locator } from '@playwright/test'
-import type { Chapter, Note, Project } from '../src/db/db'
+import type { Chapter, Note, Project, Scene } from '../src/db/db'
 import { aliveRows, startStory } from './helpers'
 
 type EditorElement = HTMLElement & { editor: { state: { selection: { head: number } }; commands: { setTextSelection: (position: number) => boolean } } }
@@ -8,7 +8,7 @@ async function setCaret(editor: Locator, position: number) {
   await editor.evaluate((element: EditorElement, position) => element.editor.commands.setTextSelection(position), position)
 }
 
-test('opening a book resumes the last edit, even after browsing another chapter and visiting the plot', async ({ page }) => {
+test('opening a book resumes the last edit, even after browsing another chapter and visiting the plot', async ({ page, isMobile }) => {
   const editor = await startStory(page)
   await editor.fill('Алиса нашла письмо.')
   await setCaret(editor, 7)
@@ -25,8 +25,10 @@ test('opening a book resumes the last edit, even after browsing another chapter 
   await expect(editor).toBeVisible()
   await expect(editor).not.toContainText('Алиса')
   await chaptersLink.click()
-  await page.getByRole('button', { name: 'Доска сюжета' }).click()
-  await expect(page.getByRole('region', { name: 'Монтажная' })).toBeVisible()
+  if (!isMobile) {
+    await page.getByRole('button', { name: 'Доска сюжета' }).click()
+    await expect(page.getByRole('region', { name: 'Монтажная' })).toBeVisible()
+  }
   await page.locator('.project-home').click()
   await expect(page.getByRole('heading', { name: 'Истории' })).toBeVisible()
   await expect(page.locator('.lib-back, .app-header')).toHaveCount(0)
@@ -47,7 +49,10 @@ test('notes can be sorted into a chapter, then inserted at the cursor as plain t
   await expect(capture).toBeHidden()
   await page.getByRole('button', { name: 'Главы', exact: true }).click()
   await expect(page.locator('.chapter-document-preview').first()).toContainText('Лево Право')
-  await page.getByRole('button', { name: 'Разобрать заметки' }).click()
+  if (isMobile) {
+    await page.locator('.tabs-mobile').getByText('Заметки', { exact: true }).click()
+    await page.getByRole('button', { name: 'Разложить по главам' }).click()
+  } else await page.getByRole('button', { name: 'Разобрать заметки' }).click()
   const unfiled = page.getByRole('region', { name: 'Входящие', exact: true })
   const chapter = page.getByRole('region', { name: 'Глава 1', exact: true })
   const note = unfiled.locator('.desk-note').filter({ hasText: phrase })
@@ -79,39 +84,68 @@ test('notes can be sorted into a chapter, then inserted at the cursor as plain t
   await expect(editor).toHaveText('Лево <луна>Право')
 })
 
-test('iPhone shows a separate move control and a safe scene close', async ({ page, isMobile }) => {
+test('phone chapters show their position, allow a document move and remember a finished chapter', async ({ page, isMobile }) => {
   test.skip(!isMobile, 'phone layout')
-  await startStory(page)
+  const editor = await startStory(page)
   await page.evaluate(() => document.documentElement.style.setProperty('--app-safe-top', '61px'))
-  await page.getByRole('button', { name: 'Главы', exact: true }).click()
-  await page.getByRole('button', { name: 'Доска сюжета' }).click()
-  const board = page.getByRole('region', { name: 'Монтажная' })
-  await board.getByRole('button', { name: '+ Глава' }).click()
-  await board.getByRole('region', { name: 'Глава 1' }).getByRole('button', { name: 'Развернуть главу' }).click()
-  await board.getByLabel('Новая сцена в главе «Глава 1»').fill('Встреча')
-  await board.getByLabel('Новая сцена в главе «Глава 1»').press('Enter')
-  const scene = board.getByRole('button', { name: 'Встреча', exact: true })
-  await expect(scene).toHaveCSS('user-select', 'none')
-  await scene.dispatchEvent('pointerdown', { pointerType: 'touch', clientX: 80, clientY: 300 })
-  const actions = page.getByRole('dialog', { name: 'Действия со сценой «Встреча»' })
-  await expect(actions.getByRole('button', { name: 'Переместить' })).toBeVisible()
-  await scene.dispatchEvent('pointerup', { pointerType: 'touch', clientX: 80, clientY: 300 })
-  await actions.getByRole('button', { name: 'Карточка сцены' }).tap()
-  const sheet = page.getByRole('dialog', { name: 'Сцена', exact: true })
-  await expect(sheet).toBeVisible()
-  const heading = sheet.locator('.scene-sheet-heading')
-  await expect(heading).toHaveText('Глава 1')
-  expect((await heading.boundingBox())!.y).toBeGreaterThan(61)
-  await expect(sheet.getByRole('button', { name: 'Поставить первой' })).toHaveCount(0)
-  const close = sheet.getByRole('button', { name: 'Готово' })
-  expect((await close.boundingBox())!.height).toBeGreaterThanOrEqual(44)
-  await close.tap()
-  await expect(sheet).toBeHidden()
-  await board.getByRole('button', { name: 'Перенести сцену «Встреча»' }).tap()
-  await sheet.getByLabel('Куда').selectOption({ label: 'Глава 2' })
-  await sheet.getByRole('button', { name: 'Перенести', exact: true }).tap()
-  await close.tap()
-  await expect(board.getByRole('region', { name: 'Глава 2' }).getByRole('button', { name: 'Встреча', exact: true })).toBeVisible()
+  await expect(page.locator('.write-top').getByRole('button', { name: 'Главы', exact: true })).toHaveCount(0)
+  const chapters = page.locator('.tabs-mobile').getByRole('button', { name: 'Главы', exact: true })
+  await expect(chapters).toBeVisible()
+  await expect(page.locator('.tabs-mobile').getByRole('button', { name: 'Сюжет' })).toHaveCount(0)
+  await editor.fill('Первая строка.')
+  await chapters.tap()
+
+  const first = page.getByRole('region', { name: 'Глава 1', exact: true })
+  await first.getByRole('button', { name: 'Новый документ в «Глава 1»' }).tap()
+  await editor.fill('Текст для переноса.')
+  await chapters.tap()
+  const add = async (title: string) => {
+    await page.getByRole('button', { name: '+ Глава', exact: true }).tap()
+    await page.getByLabel('Название главы').fill(title)
+    await page.getByRole('button', { name: 'Открыть черновик' }).tap()
+    await expect(editor).toBeVisible()
+    await chapters.tap()
+  }
+  await add('Улица')
+  await add('Глава 9')
+  await expect(page.getByRole('region', { name: 'Глава 3', exact: true })).toBeVisible()
+  const source = first.getByRole('button', { name: 'Сцена 2', exact: true })
+  const second = page.getByRole('region', { name: 'Глава 2 · Улица', exact: true })
+  await expect(source.locator('.chapter-document-head')).toHaveText('Глава 1')
+  await expect(source).toHaveCSS('user-select', 'none')
+  const hold = async () => {
+    await source.dispatchEvent('pointerdown', { pointerType: 'touch', clientX: 90, clientY: 300 })
+    const dialog = page.getByRole('dialog', { name: 'Документ «Сцена 2»' })
+    await expect(dialog).toBeVisible()
+    await source.dispatchEvent('pointerup', { pointerType: 'touch', clientX: 90, clientY: 300 })
+    return dialog
+  }
+
+  let dialog = await hold()
+  await dialog.getByRole('button', { name: 'Редактировать карточку' }).tap()
+  await dialog.getByLabel('Описание').fill('Описание переезда')
+  await dialog.getByRole('button', { name: 'Сохранить' }).tap()
+  await expect(dialog).toBeHidden()
+
+  dialog = await hold()
+  await dialog.getByRole('button', { name: 'Перенести', exact: true }).tap()
+  await dialog.getByLabel('Куда').selectOption({ label: 'Глава 2 · Улица' })
+  await dialog.getByLabel('Место').selectOption({ label: 'Перед «Сцена 1»' })
+  await dialog.getByRole('button', { name: 'Перенести', exact: true }).tap()
+  const moved = second.getByRole('button', { name: 'Сцена 1', exact: true })
+  await expect(moved).toContainText('Текст для переноса.')
+  await expect(moved.locator('.chapter-document-head')).toHaveText('Глава 2 · Улица')
+  await expect(first.getByRole('button', { name: 'Сцена 2', exact: true })).toHaveCount(0)
+  expect((await aliveRows<Scene>(page, 'scenes')).find((scene) => scene.goal === 'Описание переезда')?.order).toBe(0)
+
+  await first.getByRole('button', { name: 'Действия с главой «Глава 1»' }).tap()
+  await first.getByRole('button', { name: 'Отметить главу дописанной' }).tap()
+  await expect(first).toHaveAttribute('data-draft-complete', 'true')
+  await expect(page.locator('.document-tally')).toHaveText('1 из 3 дописано')
+  await page.goto('/#/board')
+  await expect(page).toHaveURL(/#\/chapters$/)
+  await expect(page.getByRole('region', { name: 'Монтажная' })).toHaveCount(0)
+  await expect(first).toHaveAttribute('data-draft-complete', 'true')
 })
 
 test('chapter title sits next to the document icon and the storage badge explains itself', async ({ page, isMobile }) => {

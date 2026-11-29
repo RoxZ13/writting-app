@@ -68,6 +68,10 @@ export function chapterWritingProgress(
   }
 }
 
+export function isChapterDraftComplete(chapter: Pick<Chapter, 'draftComplete'>, scenes: Pick<Scene, 'status'>[]) {
+  return chapter.draftComplete ?? (scenes.length > 0 && scenes.every((scene) => scene.status === 'done'))
+}
+
 export function bookReadyProgress(scenes: Pick<Scene, 'chapterId' | 'status'>[], chapterIds: string[]) {
   const readiness = chapterReadiness(scenes)
   const ready = chapterIds.filter((id) => readiness.get(id)).length
@@ -84,20 +88,20 @@ function chapterReadiness(scenes: Pick<Scene, 'chapterId' | 'status'>[]) {
 
 export function storyPlan(
   project: Pick<Project, 'targetChapters'>,
-  chapters: Pick<Chapter, 'id' | 'title' | 'order' | 'deadline' | 'pool'>[],
+  chapters: Pick<Chapter, 'id' | 'title' | 'order' | 'deadline' | 'pool' | 'draftComplete'>[],
   scenes: Pick<Scene, 'id' | 'chapterId' | 'status' | 'order'>[],
 ) {
   const real = chapters.filter((chapter) => !chapter.pool).sort((a, b) => a.order - b.order)
   const readiness = chapterReadiness(scenes)
-  const ready = real.filter((chapter) => readiness.get(chapter.id)).length
+  const ready = real.filter((chapter) => chapter.draftComplete ?? readiness.get(chapter.id)).length
   const total = Math.max(real.length, project.targetChapters || 0)
-  const pending = real.filter((chapter) => !readiness.get(chapter.id))
+  const pending = real.filter((chapter) => !(chapter.draftComplete ?? readiness.get(chapter.id)))
   const next = pending.reduce<(typeof pending)[number] | undefined>((first, chapter) => {
     if (!chapter.deadline) return first
     return !first?.deadline || chapter.deadline < first.deadline ? chapter : first
   }, undefined) ?? pending[0]
-  const nextScene = next && scenes.filter((scene) => scene.chapterId === next.id && scene.status !== 'done')
-    .sort((a, b) => a.order - b.order)[0]
+  const nextScenes = next ? scenes.filter((scene) => scene.chapterId === next.id).sort((a, b) => a.order - b.order) : []
+  const nextScene = nextScenes.find((scene) => scene.status !== 'done') ?? nextScenes[0]
   return { ready, total, next, sceneId: nextScene?.id }
 }
 
@@ -115,14 +119,14 @@ export interface BookWritingProgress {
 /** Forecast only from completed chapters; unfinished short drafts never pull the estimate down. */
 export function bookWritingProgress(
   project: Pick<Project, 'targetChars' | 'targetChapters'>,
-  chapters: Pick<Chapter, 'id' | 'pool'>[],
+  chapters: Pick<Chapter, 'id' | 'pool' | 'draftComplete'>[],
   scenes: Pick<Scene, 'chapterId' | 'status' | 'charCount'>[],
 ): BookWritingProgress {
   const real = chapters.filter((chapter) => !chapter.pool)
   const chars = scenes.reduce((sum, scene) => sum + (scene.charCount ?? 0), 0)
   const completed = real
     .map((chapter) => ({ chapter, scenes: scenes.filter((scene) => scene.chapterId === chapter.id) }))
-    .filter(({ scenes: own }) => own.length > 0 && own.every((scene) => scene.status === 'done'))
+    .filter(({ chapter, scenes: own }) => isChapterDraftComplete(chapter, own))
   const completedChars = completed.reduce((sum, item) => sum + item.scenes.reduce((n, scene) => n + (scene.charCount ?? 0), 0), 0)
   const forecast = project.targetChapters && completed.length >= 3
     ? Math.round((completedChars / completed.length) * project.targetChapters)

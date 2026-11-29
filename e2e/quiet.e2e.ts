@@ -3,7 +3,7 @@ import { aliveRows, allTexts, openChapterPlan, setChapterMaximum, startStory, wa
 
 // These scenarios exercise the existing board layout with its preference selected.
 test.beforeEach(async ({ page }) => {
-  await page.addInitScript(() => localStorage.setItem('manuscript.boardView', 'columns'))
+  await page.addInitScript(() => localStorage.setItem('manuscript.planLayout', 'columns'))
 })
 
 // Set QUIET_SHOTS to a folder to also save screenshots of the chapter meter in every theme.
@@ -104,17 +104,16 @@ test.describe('quiet chapter meter', () => {
     }
   })
 
-  test('on the phone board the round «+» never covers the last scene', async ({ page, isMobile }) => {
+  test('the phone tab bar never covers the last chapter document', async ({ page, isMobile }) => {
     test.skip(!isMobile, 'phone layout')
     await overTheNorm(page)
-    await page.evaluate(() => (location.hash = '#/board'))
-    await expect(page.locator('.timeline')).toBeVisible()
-    await expect(page.locator('.tl-chapter').first()).toBeVisible()
+    await page.locator('.tabs-mobile').getByRole('button', { name: 'Главы' }).click()
+    await expect(page.locator('.document-library')).toBeVisible()
     await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
     await page.waitForTimeout(300)
-    const fab = (await page.locator('.fab').boundingBox())!
-    const last = (await page.locator('.tl-chapter').last().boundingBox())!
-    expect(last.y + last.height, 'the last row ends above the button').toBeLessThanOrEqual(fab.y)
+    const tabs = (await page.locator('.tabs-mobile').boundingBox())!
+    const last = (await page.locator('.chapter-document-open').last().boundingBox())!
+    expect(last.y + last.height).toBeLessThanOrEqual(tabs.y)
   })
 })
 

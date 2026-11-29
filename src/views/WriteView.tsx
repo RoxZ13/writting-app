@@ -22,7 +22,7 @@ import { hotkey, session } from '../lib/session'
 import { clock, useSprint } from '../lib/sprint'
 import { endFocus, FocusStart } from '../components/Focus'
 import { ChapterVolumeIndicator, VolumeCounter } from '../components/VolumeCounter'
-import { chapterWritingProgress, showManuscriptVolume } from '../lib/writing-progress'
+import { chapterWritingProgress, isChapterDraftComplete, showManuscriptVolume } from '../lib/writing-progress'
 import { chapterProgress } from '../lib/pace'
 import { MARKER_STATES } from '../lib/status'
 import { docParagraphs, emptyDoc, pluralRu } from '../lib/text'
@@ -98,8 +98,8 @@ function selectionForMarker(editor: Editor): SelectionAction {
   return { kind: 'setup', from, to, text: editor.state.doc.textBetween(from, to, ' ') }
 }
 
-export function WriteView({ data, sceneId, resumePosition, onQuickNote, onSearch }: {
-  data: ProjectData; sceneId: string; resumePosition?: number; onQuickNote: () => void; onSearch: (query?: string) => void
+export function WriteView({ data, sceneId, resumePosition, phoneDocuments, onQuickNote, onSearch }: {
+  data: ProjectData; sceneId: string; resumePosition?: number; phoneDocuments: boolean; onQuickNote: () => void; onSearch: (query?: string) => void
 }) {
   const compact = useSyncExternalStore(subscribeToCompactToolbar, isCompactToolbar)
   const scene = data.sceneById.get(sceneId)
@@ -395,10 +395,10 @@ export function WriteView({ data, sceneId, resumePosition, onQuickNote, onSearch
       <div className="write-center">
         <div className="write-top">
           {compact && writingSession && editor && <TextFormat editor={editor} />}
-          <button type="button" className="tool chapter-hub-tool" onClick={() => void openChapters()}>
+          {!phoneDocuments && <button type="button" className="tool chapter-hub-tool" onClick={() => void openChapters()}>
             <Icon name="panel" size={17} /> Главы
-          </button>
-          {!compact && <button
+          </button>}
+          {!phoneDocuments && !compact && <button
             className={`tool scene-nav-tool ${panels.nav ? 'on' : ''}`}
             title={panels.nav ? `Скрыть ${wholeChapter ? 'главы' : 'сцены'}` : `Показать ${wholeChapter ? 'главы' : 'сцены'}`}
             aria-expanded={panels.nav}
@@ -567,7 +567,7 @@ export function WriteView({ data, sceneId, resumePosition, onQuickNote, onSearch
 
       <VolumeCounter project={data.project} chapter={chapter?.pool ? undefined : chapter}
         scene={scene} scenes={chapterScenes} bookScenes={data.scenes} chapters={data.chapters}
-        liveChars={liveChars} wholeChapter={wholeChapter} open={chapterProgressOpen} setOpen={setChapterProgressOpen}
+        liveChars={liveChars} open={chapterProgressOpen} setOpen={setChapterProgressOpen}
         hidden={compact && writingSession} />
       {pageScale !== null && <Modal label="Масштаб листа" onClose={() => setPageScale(null)} className="page-scale-dialog stack">
         <h2>Масштаб листа</h2>
@@ -679,7 +679,7 @@ function Structure({ data, sceneId, onPick }: { data: ProjectData; sceneId: stri
           ? 'var(--line-2)'
           : here
             ? 'var(--accent-2)'
-            : scenes.length && scenes.every((s) => s.status === 'done')
+            : isChapterDraftComplete(chapter, scenes)
               ? 'var(--st-done)'
               : scenes.some((s) => s.wordCount > 0)
                 ? 'var(--st-draft)'

@@ -16,7 +16,7 @@ test('a manuscript opts into one counter and can change goals without entering t
   await expect(details.locator('dd', { hasText: '≈ 1 мин' })).toBeVisible()
   await details.getByRole('button', { name: 'Отметить главу готовой' }).click()
   await expect(details.getByRole('button', { name: 'Вернуть главу в работу' })).toBeVisible()
-  await expect.poll(async () => (await aliveRows<any>(page, 'scenes'))[0].status).toBe('done')
+  await expect.poll(async () => (await aliveRows<any>(page, 'chapters'))[0].draftComplete).toBe(true)
   await details.getByRole('button', { name: 'Закрыть', exact: true }).click()
   if (isMobile) {
     await page.getByRole('button', { name: 'Писать', exact: true }).click()
@@ -39,17 +39,17 @@ test('a manuscript opts into one counter and can change goals without entering t
   await expect(panel).toContainText(/15 из 1\s500 знаков/)
 })
 
-test('the board shows a thin chapter indicator with details on demand', async ({ page }) => {
+test('the compact board keeps chapter goals in the editor details', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'desktop planning board')
   const editor = await startStory(page)
   await editor.fill('Глава началась.')
   await waitTextInDb(page, 'Глава началась.')
   await setChapterMaximum(page, 5000)
   await openWorkspaceTab(page, 'Доска')
-  const progress = page.locator('.board-chapter-progress').first()
-  await expect(progress.getByText('До верхнего ориентира', { exact: false })).toHaveCount(0)
-  await progress.getByRole('button', { name: 'Объём главы' }).click()
-  await expect(progress).toContainText(/из 5\s000 знаков/)
-  await expect(progress).toContainText('До верхнего ориентира')
+  await expect(page.locator('.board-chapter-progress')).toHaveCount(0)
+  await openWorkspaceTab(page, 'Текст')
+  const progress = await openChapterProgress(page)
+  await expect(progress).toContainText(/5\s000 знаков/)
 })
 
 test('a publishing platform by itself does not enable the counter', async ({ page }) => {

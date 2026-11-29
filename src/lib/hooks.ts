@@ -71,7 +71,8 @@ export function useProjectData(projectId: string | undefined): ProjectData | und
     const poolChapter = raw.chapters.find((c) => c.pool)
     const chapters = raw.chapters.filter((c) => !c.pool).sort((a, b) => a.order - b.order)
     const chapterById = new Map([...chapters, ...(poolChapter ? [poolChapter] : [])].map((c) => [c.id, c]))
-    const poolScenes = poolChapter ? raw.scenes.filter((s) => s.chapterId === poolChapter.id).sort((a, b) => a.order - b.order) : []
+    const poolScenes = raw.scenes.filter((scene) => scene.chapterId === poolChapter?.id || !chapterById.has(scene.chapterId))
+      .sort((a, b) => a.order - b.order)
     const outline = chapters.map((chapter) => ({
       chapter,
       scenes: raw.scenes.filter((s) => s.chapterId === chapter.id).sort((a, b) => a.order - b.order),
@@ -179,11 +180,18 @@ export function chapterLabel(data: ProjectData, chapterId: string, short = false
   return short ? `Гл. ${n}` : `Глава ${n} · ${c.title}`
 }
 
+export function documentChapterName(data: ProjectData, chapter: Chapter) {
+  if (chapter.pool) return 'Пока без главы'
+  const number = (data.chapterIndex.get(chapter.id) ?? 0) + 1
+  const title = chapter.title.trim()
+  return !title || /^глава\s+\d+$/i.test(title) ? `Глава ${number}` : `Глава ${number} · ${title}`
+}
+
 /** A scene's name: its own title, or "Сцена N" by position in its chapter. */
 export function sceneName(data: ProjectData, scene: Scene): string {
   if (scene.title.trim()) return scene.title
-  const siblings = scene.chapterId === data.pool.chapter?.id ? data.pool.scenes : data.scenes.filter((s) => s.chapterId === scene.chapterId)
-  const n = siblings.indexOf(scene) + 1
+  const siblings = data.chapterIndex.has(scene.chapterId) ? data.scenes.filter((s) => s.chapterId === scene.chapterId) : data.pool.scenes
+  const n = siblings.findIndex(({ id }) => id === scene.id) + 1
   return `Сцена ${n || ''}`.trim()
 }
 

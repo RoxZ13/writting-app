@@ -87,6 +87,8 @@ export interface Chapter extends Base {
   pool?: boolean
   /** Date the chapter went up on Ficbook, YYYY-MM-DD. */
   publishedAt?: string
+  /** Explicit chapter-wide drafting milestone. Older chapters use their scene statuses. */
+  draftComplete?: boolean
   /** Fixed in place: its scenes are not moved, added or removed by accident. The text stays editable. */
   locked?: boolean
   /** Optional range for this chapter. When absent, the project's common chapter range is used. */

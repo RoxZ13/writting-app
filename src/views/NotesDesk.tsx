@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react'
 import type { Chapter, Note, Scene } from '../db/db'
 import { createNote, patch } from '../db/repo'
-import { sceneName, type ProjectData } from '../lib/hooks'
+import { documentChapterName, sceneName, type ProjectData } from '../lib/hooks'
 import { go } from '../lib/router'
 import { Modal, toast } from '../lib/ui'
 
@@ -11,10 +11,6 @@ function isDeskNote(note: Note) {
 
 export function chapterNotes(data: ProjectData, chapterId: string) {
   return data.notes.filter((note) => isDeskNote(note) && note.chapterIds?.includes(chapterId))
-}
-
-export function chapterPreview(chapter: Chapter, scenes: Scene[]) {
-  return chapter.goal.trim() || scenes.find((scene) => scene.excerpt?.trim())?.excerpt?.trim() || scenes.find((scene) => scene.goal.trim())?.goal.trim() || ''
 }
 
 function chapterContext(data: ProjectData, chapter: Chapter, scenes: Scene[]) {
@@ -89,7 +85,7 @@ export function NotesDesk({ data }: { data: ProjectData }) {
   const groups = [
     { id: '', title: 'Входящие', context: undefined, notes: unfiled },
     ...data.outline.map(({ chapter, scenes }) => ({
-      id: chapter.id, title: chapter.title, context: chapterContext(data, chapter, scenes), notes: chapterNotes(data, chapter.id),
+      id: chapter.id, title: documentChapterName(data, chapter), context: chapterContext(data, chapter, scenes), notes: chapterNotes(data, chapter.id),
     })),
   ]
 

@@ -1,12 +1,13 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import type { Chapter, Scene } from '../src/db/db'
-import { aliveRows, openWorkspaceTab, setChapterMaximum, startStory } from './helpers'
+import { aliveRows, openWorkspaceTab, startStory } from './helpers'
 import { asFile, generateBook } from './volume-helpers'
 
 test.setTimeout(60_000)
 
-test('a short empty plan leads straight to the chapters and grows a map when a line is added', async ({ page, isMobile }) => {
-  await page.setViewportSize({ width: isMobile ? 375 : 700, height: 810 })
+test('a short plan keeps its overview folded and links named story lines to chapters', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'desktop planning board')
+  await page.setViewportSize({ width: 1060, height: 810 })
   await startStory(page)
   await openWorkspaceTab(page, 'Доска')
   const montage = page.getByRole('region', { name: 'Монтажная' })
@@ -35,19 +36,28 @@ test('a short empty plan leads straight to the chapters and grows a map when a l
   await page.getByRole('button', { name: '+ линия', exact: true }).click()
   await page.getByPlaceholder('Например, «линия второго героя»').fill('Семья')
   await page.getByPlaceholder('Например, «линия второго героя»').press('Enter')
-  await expect(montage.getByRole('region', { name: 'Вся книга' }).locator('.montage-map-label')).toHaveText('Семья')
+  const lines = montage.locator('.planning-lines')
+  await expect(lines).not.toHaveAttribute('open', '')
+  await lines.locator('summary').click()
+  await expect(lines).toContainText('Семья')
   expect(await page.locator('body').evaluate((body) => body.scrollWidth <= innerWidth + 1)).toBe(true)
 })
 
 async function drag(page: Page, source: Locator, destination: Locator) {
   await source.evaluate((element) => element.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' }))
-  const from = (await source.boundingBox())!
-  const x = from.x + from.width / 2
-  const y = from.y + from.height / 2
-  expect(await source.evaluate((element, { x, y }) => element.contains(document.elementFromPoint(x, y)), { x, y })).toBe(true)
-  await page.mouse.move(x, y)
+  const from = await source.evaluate((element) => {
+    const rect = element.getBoundingClientRect()
+    for (const offset of [.5, .25, .75]) {
+      const x = rect.left + rect.width * offset
+      const y = rect.top + rect.height / 2
+      if (element.contains(document.elementFromPoint(x, y))) return { x, y }
+    }
+    return null
+  })
+  expect(from).not.toBeNull()
+  await page.mouse.move(from!.x, from!.y)
   await page.mouse.down()
-  await page.mouse.move(x + 12, y, { steps: 3 })
+  await page.mouse.move(from!.x + 12, from!.y, { steps: 3 })
   await expect(destination).toBeVisible()
   const to = (await destination.boundingBox())!
   await page.mouse.move(to.x + to.width / 2, to.y + to.height * .38, { steps: 12 })
@@ -101,14 +111,13 @@ test('the desktop board drags unplaced scenes and chapters, checks broken links 
 })
 
 test('Montage navigates a long book and saves simultaneous events separately from reading order', async ({ page, isMobile }) => {
-  if (isMobile) await page.setViewportSize({ width: 375, height: 812 })
+  test.skip(isMobile, 'desktop planning board')
   await page.goto('/')
   const book = generateBook({ seed: 3, parts: 18, scenesPerPart: 2, wordsPerScene: 30 })
   await page.locator('input[type="file"][accept*="docx"]').setInputFiles(asFile('montage.txt', book.text))
   await page.getByRole('dialog', { name: 'Импорт истории' }).getByRole('button', { name: 'Импортировать' }).click()
   await expect(page.locator('.ProseMirror')).toBeVisible({ timeout: 30_000 })
   await page.waitForURL((url) => url.hash.startsWith('#/text'))
-  if (isMobile) await setChapterMaximum(page, 5000)
   await openWorkspaceTab(page, 'Доска')
 
   const chapters = (await aliveRows<Chapter>(page, 'chapters')).filter((chapter) => !chapter.pool).sort((a, b) => a.order - b.order)
@@ -122,17 +131,10 @@ test('Montage navigates a long book and saves simultaneous events separately fro
   await expect(montage).toBeVisible()
   const jump = montage.getByRole('combobox', { name: 'К главе' })
   await expect(jump.locator('option')).toHaveCount(18)
-  await expect(montage.locator('.montage-columns > .column')).toHaveCount(3)
+  await expect(montage.locator('.montage-columns > .column')).toHaveCount(18)
   await jump.selectOption(eighth.id)
-  await expect(montage.getByText('Главы 7–9 из 18')).toBeVisible()
-  if (isMobile) {
-    const chapter = montage.getByRole('region', { name: eighth.title, exact: true })
-    const volume = chapter.getByRole('progressbar', { name: `Заполнение главы «${eighth.title}»` })
-    await expect(volume).toBeHidden()
-    await chapter.getByText('Объём и готовность', { exact: true }).click()
-    await expect(volume).toBeVisible()
-    await chapter.getByText('Объём и готовность', { exact: true }).click()
-  }
+  await expect(montage.locator(`[data-chapter-id="${eighth.id}"]`)).toBeInViewport()
+  await expect.poll(() => montage.locator('.planning-track').evaluate((rail) => rail.scrollLeft)).toBeGreaterThan(0)
   const sheet = page.getByRole('dialog', { name: 'Сцена', exact: true })
   const openEvent = async (chapter: Chapter, scope = montage.locator('.montage-unplaced')) => {
     await scope.locator('.montage-event-card').filter({ hasText: chapter.title }).first().click()
@@ -168,7 +170,10 @@ test('Montage navigates a long book and saves simultaneous events separately fro
   const card = montage.locator(`[data-chapter-id="${seventh.id}"] .card-scene`).first()
   await expect(card.locator('.montage-branches')).toContainText('Подделка')
   await expect(card.locator('.montage-branches')).toContainText('Доверие')
-  await expect(montage.locator('.montage-map-row').filter({ hasText: /Подделка|Доверие/ }).locator('.montage-map-hit')).toHaveCount(2)
+  const lines = montage.locator('.planning-lines')
+  await expect(lines).not.toHaveAttribute('open', '')
+  await lines.locator('summary').click()
+  await expect(lines.getByRole('button', { name: new RegExp(seventh.title) })).toHaveCount(2)
   await montage.getByRole('button', { name: 'Хронология событий' }).click()
   await place(await openEvent(seventh))
   await place(await openEvent(eighth), 'together')
@@ -194,80 +199,4 @@ test('Montage navigates a long book and saves simultaneous events separately fro
   const saved = await aliveRows<Scene>(page, 'scenes')
   expect(saved.find((scene) => scene.id === b.id)).toMatchObject({ chapterId: b.chapterId, order: b.order, eventMoment: saved.find((scene) => scene.id === a.id)!.eventMoment })
   expect(await page.locator('body').evaluate((body) => body.scrollWidth <= innerWidth + 1)).toBe(true)
-})
-
-async function touchAt(source: Locator, kind: 'touchstart' | 'touchmove' | 'touchend' | 'touchcancel', x: number, y: number) {
-  await source.evaluate((target, { kind, x, y }) => {
-    const point = { identifier: 1, target, clientX: x, clientY: y, pageX: x + scrollX, pageY: y + scrollY }
-    const touches = kind === 'touchend' || kind === 'touchcancel' ? [] : [point]
-    const event = new TouchEvent(kind, { bubbles: true, cancelable: true })
-    Object.defineProperties(event, { touches: { value: touches }, targetTouches: { value: touches }, changedTouches: { value: [point] } })
-    target.dispatchEvent(event)
-  }, { kind, x, y })
-}
-
-test('mobile story can be planned from scratch, arranged by touch and resumed from the library', async ({ page, isMobile }) => {
-  test.skip(!isMobile, 'touch planning')
-  await page.setViewportSize({ width: 375, height: 812 })
-  await page.goto('/')
-  await page.getByRole('button', { name: 'Начать историю' }).tap()
-  await page.getByRole('button', { name: 'Разложить по сценам' }).tap()
-  const board = page.getByRole('region', { name: 'Монтажная' })
-  await expect(page.getByRole('heading', { name: 'Сюжет', exact: true })).toBeVisible()
-  await expect(board.getByRole('button', { name: /Начало · Середина · Финал/ })).toBeVisible()
-  await board.getByRole('button', { name: 'Замысел' }).tap()
-  const premise = page.getByRole('dialog', { name: 'Замысел' })
-  await premise.getByLabel('О чём история').fill('Украденное письмо возвращается к адресату.')
-  await premise.getByRole('button', { name: 'Готово' }).tap()
-  await expect(board.getByRole('button', { name: /Замысел.*Украденное письмо/ })).toBeVisible()
-
-  await board.getByRole('button', { name: '+ Сцена', exact: true }).tap()
-  const input = board.getByRole('textbox', { name: 'Сцена без главы' })
-  await expect(input).toBeFocused()
-  await input.fill('Письмо на столе')
-  await input.press('Enter')
-  await input.fill('Встреча у реки')
-  await input.press('Enter')
-  const pool = board.locator('.montage-pool')
-  const source = pool.getByRole('button', { name: 'Перенести сцену «Письмо на столе»' })
-  await expect(source).toBeVisible()
-  await board.getByRole('button', { name: /Начало · Середина · Финал/ }).tap()
-  const middle = board.getByRole('region', { name: 'Середина', exact: true })
-  await expect(middle).toBeVisible()
-  await source.scrollIntoViewIfNeeded()
-  await middle.evaluate((element) => window.scrollTo(0, Math.max(0, element.getBoundingClientRect().top + scrollY - innerHeight * .6)))
-  const box = (await source.boundingBox())!
-  const x = box.x + box.width / 2
-  const y = box.y + box.height / 2
-  const activeCard = source.locator('..')
-  await touchAt(source, 'touchstart', x, y)
-  await touchAt(source, 'touchmove', x, y - 45)
-  await touchAt(source, 'touchend', x, y - 45)
-  await expect(activeCard).not.toHaveAttribute('data-dragging', 'true')
-  await expect(page.getByRole('dialog', { name: /Действия со сценой/ })).toHaveCount(0)
-
-  await touchAt(source, 'touchstart', x, y)
-  await expect(activeCard).toHaveAttribute('data-dragging', 'true')
-  const target = (await middle.boundingBox())!
-  const tx = target.x + target.width / 2
-  const ty = target.y + target.height / 2
-  await touchAt(source, 'touchmove', tx, ty)
-  await expect(middle).toHaveClass(/over/)
-  await touchAt(source, 'touchend', tx, ty)
-  await expect(middle.getByRole('button', { name: 'Письмо на столе', exact: true })).toBeVisible()
-  await expect(page.getByRole('dialog', { name: /Действия со сценой/ })).toHaveCount(0)
-
-  await middle.getByRole('button', { name: 'Перенести сцену «Письмо на столе»' }).tap()
-  const sheet = page.getByRole('dialog', { name: 'Сцена', exact: true })
-  await expect(sheet.getByLabel('Куда')).toBeVisible()
-  await sheet.getByRole('button', { name: 'Готово', exact: true }).tap()
-  await page.locator('.project-home').tap()
-  await expect(page.getByRole('heading', { name: 'Истории', exact: true })).toBeVisible()
-  await expect(page.locator('.lib-back')).toHaveCount(0)
-  await page.locator('.story-title').first().tap()
-  await expect(page.getByRole('heading', { name: 'Главы', exact: true })).toBeVisible()
-  await page.getByRole('button', { name: 'Доска сюжета' }).tap()
-  await expect(board.getByRole('button', { name: /Замысел.*Украденное письмо/ })).toBeVisible()
-  await expect(middle.getByRole('button', { name: 'Письмо на столе', exact: true })).toBeVisible()
-  await expect(pool.getByRole('button', { name: 'Встреча у реки', exact: true })).toBeVisible()
 })

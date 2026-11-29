@@ -420,7 +420,7 @@ export async function movePlannedScene(sceneId: string, destination: SceneDestin
     const toPool = destination.chapterId === 'pool'
     const target = allChapters.find((chapter) => toPool ? chapter.pool : chapter.id === destination.chapterId)
     if (source?.locked || target?.locked) return 'locked'
-    if (!source || (!toPool && !target)) return 'unchanged'
+    if (!toPool && !target) return 'unchanged'
     const original = byChapter.get(target?.id ?? '') ?? []
     const siblings = original.filter((id) => id !== sceneId)
     const { slot } = destination
@@ -430,12 +430,15 @@ export async function movePlannedScene(sceneId: string, destination: SceneDestin
       if (anchor < 0) return 'unchanged'
       index = anchor + ('after' in slot ? 1 : 0)
     }
-    if (target?.id === source.id && original.indexOf(sceneId) === index) return 'unchanged'
+    if (target?.id === source?.id && original.indexOf(sceneId) === index) return 'unchanged'
     siblings.splice(index, 0, sceneId)
     const next = chapters.flatMap((chapter) => chapter.id === target?.id ? siblings : (byChapter.get(chapter.id) ?? []).filter((id) => id !== sceneId))
     const conflict = introducedOrderConflict(scenes, reading, next)
     if (conflict) return { conflict }
     await moveScene(sceneId, target?.id ?? (await ensurePool(scene.projectId)).id, index)
+    if (target?.draftComplete && target.id !== source?.id && scene.status !== 'done') {
+      await patch<Chapter>('chapters', target.id, { draftComplete: false })
+    }
     return 'moved'
   })
 }
