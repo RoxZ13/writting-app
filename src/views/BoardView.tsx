@@ -208,7 +208,7 @@ export function BoardView({ data }: { data: ProjectData }) {
       onCloseActions={() => setMontageActions(null)}
     />
   ) : undefined
-  const renderChapter = ({ chapter, scenes }: ProjectData['outline'][number]) => {
+  const renderChapter = ({ chapter, scenes }: ProjectData['outline'][number], focused = false) => {
     const index = data.chapterIndex.get(chapter.id) ?? 0
     return (
       <Column
@@ -219,6 +219,7 @@ export function BoardView({ data }: { data: ProjectData }) {
         lens={lens}
         isFirst={index === 0}
         montage={view === 'montage'}
+        focused={focused}
         renderTouchScene={renderTouchScene}
         onMove={(direction) => moveChapter(index, direction)}
         onAddAfter={() => void addChapterAfter(index)}
@@ -229,15 +230,18 @@ export function BoardView({ data }: { data: ProjectData }) {
   }
 
   return (
-    <div className="board-page">
-      {phone && <h1 className="sr-only">Доска</h1>}
-      {phone && <ContinueCard data={data} />}
-      <div className={`board-bar ${phone && !filters ? 'phone-empty' : ''}`}>
-        {!phone && <h1>Доска</h1>}
+    <div className={`board-page ${view === 'montage' ? 'board-page-montage' : ''}`}>
+      {phone && view !== 'montage' && <h1 className="sr-only">Доска</h1>}
+      {phone && view !== 'montage' && <ContinueCard data={data} />}
+      <div className={`board-bar ${phone && !filters && view !== 'montage' ? 'phone-empty' : ''}`}>
+        {(!phone || view === 'montage') && <h1>Доска</h1>}
         {/* Filters only once there is something to filter; «+ линия» is always there. */}
-        {filters && <span className="lens-label hide-sm">Показать:</span>}
-        <details className={`board-filter-fold ${filters ? 'has-filters' : ''}`} open={!phone || !filters || undefined}>
-          <summary><span>Фильтры</span><span className="muted">{lensTitle}</span></summary>
+        {filters && view !== 'montage' && <span className="lens-label hide-sm">Показать:</span>}
+        <details className={`board-filter-fold ${filters ? 'has-filters' : ''}`} open={view !== 'montage' && (!phone || !filters) ? true : undefined}>
+          <summary>
+            {view === 'montage' ? <><Icon name="plan" size={16} /><span>{lens.kind !== 'all' ? lensTitle : filters ? 'Фильтры' : 'Линии'}</span><Icon name="down" size={14} /></>
+              : <><span>Фильтры</span><span className="muted">{lensTitle}</span></>}
+          </summary>
           <div className={`seg lens ${filters ? '' : 'bare'}`}>
           {filters && (
             <>
@@ -329,7 +333,7 @@ export function BoardView({ data }: { data: ProjectData }) {
           )}
         </div>
       )}
-      {lens.kind === 'line' && data.lineById.get(lens.id) && <LineNote data={data} lineId={lens.id} onGone={() => setLens({ kind: 'all' })} />}
+      {lens.kind === 'line' && data.lineById.get(lens.id) && <LineNote data={data} lineId={lens.id} montage={view === 'montage'} onGone={() => setLens({ kind: 'all' })} />}
 
       {phone && view !== 'montage' ? (
         <Timeline data={data} lens={lens} onOpenScene={setOpenScene} onOpenMarker={setOpenMarker} transitionAction={(id) => canPlanTransition(id) ? () => openTransition(id) : undefined} />
@@ -355,8 +359,11 @@ export function BoardView({ data }: { data: ProjectData }) {
               onOpenEvent={(id) => { setEventSceneId(id); setOpenScene(id) }}
               renderChapter={renderChapter}
               renderPool={() => (
-                <details className="montage-pool" open={storyEmpty(data)}>
-                  <summary>Пока без места <span className="small muted">{data.pool.scenes.length}</span></summary>
+                <details className="montage-pool" open={dragging || !data.chapters.length ? true : undefined}>
+                  <summary><Icon name="inbox" size={18} />Пока без места
+                    {data.pool.scenes.length > 0 && <span className="small muted">{formatScenes(data.pool.scenes.length)}</span>}
+                    <Icon name="down" size={14} />
+                  </summary>
                   <PoolColumn data={data} lens={lens} onOpenScene={setOpenScene} montage renderTouchScene={renderTouchScene} />
                 </details>
               )}
@@ -365,7 +372,7 @@ export function BoardView({ data }: { data: ProjectData }) {
           ) : (
             <div className="board">
               <PoolColumn data={data} lens={lens} onOpenScene={setOpenScene} />
-              {data.outline.map(renderChapter)}
+              {data.outline.map((group) => renderChapter(group))}
               <button className="add-column" onClick={() => void newChapter(data)}>+ Глава</button>
             </div>
           )}
@@ -409,6 +416,7 @@ function Column({
   lens,
   isFirst,
   montage,
+  focused,
   renderTouchScene,
   onMove,
   onAddAfter,
@@ -421,6 +429,7 @@ function Column({
   lens: Lens
   isFirst: boolean
   montage: boolean
+  focused: boolean
   renderTouchScene?: (scene: Scene) => React.ReactNode
   onMove: (dir: -1 | 1) => void
   onAddAfter: () => void
@@ -457,12 +466,22 @@ function Column({
     )
   }
   const edit = (label: string, changes: Partial<Chapter>) => void undoable(label, () => patch<Chapter>('chapters', chapter.id, changes))
+  const quickAdd = (
+    <input
+      className="quick-add"
+      aria-label={montage ? `Новая сцена в главе «${chapter.title}»` : undefined}
+      placeholder={montage ? 'Новая сцена' : '+ сцена: кратко, что происходит'}
+      value={draft}
+      onChange={(e) => setDraft(e.target.value)}
+      onKeyDown={montage ? undefined : (e) => e.key === 'Enter' && void addScene()}
+    />
+  )
 
   return (
-    <section ref={setNodeRef} data-chapter-id={chapter.id} className={`column ${isOver ? 'over' : ''} ${folded ? 'folded' : ''} ${locked ? 'locked' : ''}`}>
+    <section ref={setNodeRef} data-chapter-id={chapter.id} className={`column ${focused ? 'montage-focused' : ''} ${isOver ? 'over' : ''} ${folded ? 'folded' : ''} ${locked ? 'locked' : ''}`}>
       <header className="column-head">
         <div className="row" style={{ flexWrap: 'nowrap', gap: 6 }}>
-          <button className="fold-btn" aria-label={folded ? 'Развернуть главу' : 'Свернуть главу'} onClick={() => setFolded(!folded)}>
+          <button className="fold-btn" aria-expanded={!folded} aria-label={folded ? 'Развернуть главу' : 'Свернуть главу'} onClick={() => setFolded(!folded)}>
             {folded ? '▸' : '▾'}
           </button>
           <InlineEdit className="column-title" label="Название главы" value={chapter.title} onSave={(title) => edit('название главы', { title })} />
@@ -472,7 +491,7 @@ function Column({
             </span>
           )}
           <span className="column-count">
-            {formatScenes(shown.length)}
+            {(!montage || shown.length > 0) && formatScenes(shown.length)}
             {chapter.publishedAt && (
               <span className="published" title="Выложена">
                 ✓ {new Date(chapter.publishedAt + 'T12:00:00').toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' })}
@@ -548,19 +567,16 @@ function Column({
             <SortableCard key={s.id} data={data} scene={s} lens={lens} locked={locked} montage={montage} onOpen={() => onOpenScene(s.id)} />
           )))}
           {lineMissing && <div className="gap-slot">нет сцен этой линии</div>}
-          {!shown.length && !lineMissing && !locked && <EmptyChapterHint />}
+          {!montage && !shown.length && !lineMissing && !locked && <EmptyChapterHint />}
         </div>
       </SortableContext>
 
-      {!locked && (
-        <input
-          className="quick-add"
-          placeholder="+ сцена: кратко, что происходит"
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          onKeyDown={(e) => e.key === 'Enter' && void addScene()}
-        />
-      )}
+      {!locked && (montage ? (
+        <form className="montage-scene-add" onSubmit={(e) => { e.preventDefault(); void addScene() }}>
+          {quickAdd}
+          <button type="submit" aria-label={`Добавить сцену в главу «${chapter.title}»`} disabled={!draft.trim()}>+</button>
+        </form>
+      ) : quickAdd)}
 
       {lens.kind === 'markers' && (
         <div className="column-markers">
@@ -605,7 +621,7 @@ function EmptyChapterHint() {
 
 /** "Пока без места": scenes from the author's head, jotted down before they have a chapter. */
 /** The chosen branch: its name, colour and removal live right where it is looked at. */
-function LineNote({ data, lineId, onGone }: { data: ProjectData; lineId: string; onGone: () => void }) {
+function LineNote({ data, lineId, montage, onGone }: { data: ProjectData; lineId: string; montage: boolean; onGone: () => void }) {
   const line = data.lineById.get(lineId)!
   const del = async () => {
     if (!confirm(`Удалить линию «${line.name}»? Сцены останутся, с них просто снимется отметка.`)) return
@@ -638,7 +654,7 @@ function LineNote({ data, lineId, onGone }: { data: ProjectData; lineId: string;
           удалить линию
         </button>
       </div>
-      <div>Пунктир — главы, где её сцен нет. Так видно, где линия пропадает надолго.</div>
+      {!montage && <div>Пунктир — главы, где её сцен нет. Так видно, где линия пропадает надолго.</div>}
     </div>
   )
 }
@@ -756,7 +772,7 @@ function PoolColumn({ data, lens, onOpenScene, montage, renderTouchScene }: {
     <section ref={setNodeRef} className={`column pool ${isOver ? 'over' : ''}`}>
       <header className="column-head">
         {!montage && <div className="column-title pool-title">Пока без места</div>}
-        <div className="column-meta">{scenes.length ? `${formatScenes(scenes.length)} — перетащи в главу` : 'Идеи сцен, пока без главы'}</div>
+        {!montage && <div className="column-meta">{scenes.length ? `${formatScenes(scenes.length)} — перетащи в главу` : 'Идеи сцен, пока без главы'}</div>}
         <ThreeParts data={data} />
       </header>
       <SortableContext items={scenes.map((s) => s.id)} strategy={verticalListSortingStrategy}>

@@ -1,9 +1,32 @@
 import { expect, test, type Locator } from '@playwright/test'
 import type { Chapter, Scene } from '../src/db/db'
-import { aliveRows, openWorkspaceTab } from './helpers'
+import { aliveRows, openWorkspaceTab, startStory } from './helpers'
 import { asFile, generateBook } from './volume-helpers'
 
 test.setTimeout(60_000)
+
+test('a short empty plan leads straight to the chapters and grows a map when a line is added', async ({ page, isMobile }) => {
+  await page.setViewportSize({ width: isMobile ? 375 : 700, height: 810 })
+  await startStory(page)
+  await openWorkspaceTab(page, 'Доска')
+  const montage = page.getByRole('region', { name: 'Монтажная' })
+  await montage.getByRole('button', { name: '+ Глава' }).click()
+  await expect(montage.getByRole('region', { name: 'Вся книга' })).toHaveCount(0)
+  await expect(montage.locator('.montage-columns > .column')).toHaveCount(2)
+  await expect(montage.getByPlaceholder('Новая сцена')).toHaveCount(2)
+  await montage.getByRole('button', { name: 'Хронология событий' }).click()
+  await expect(montage.getByText('Пока нет событий')).toBeVisible()
+  await montage.getByRole('button', { name: 'К главам' }).click()
+  await montage.getByRole('textbox', { name: 'Новая сцена в главе «Глава 2»' }).fill('Письмо на пороге')
+  await montage.getByRole('button', { name: 'Добавить сцену в главу «Глава 2»' }).click()
+  await expect(montage.locator('.card-scene')).toContainText('Письмо на пороге')
+  await page.locator('.board-filter-fold > summary').click()
+  await page.getByRole('button', { name: '+ линия', exact: true }).click()
+  await page.getByPlaceholder('Например, «линия второго героя»').fill('Семья')
+  await page.getByPlaceholder('Например, «линия второго героя»').press('Enter')
+  await expect(montage.getByRole('region', { name: 'Вся книга' }).locator('.montage-map-label')).toHaveText('Семья')
+  expect(await page.locator('body').evaluate((body) => body.scrollWidth <= innerWidth + 1)).toBe(true)
+})
 
 test('Montage navigates a long book and saves simultaneous events separately from reading order', async ({ page, isMobile }) => {
   if (isMobile) await page.setViewportSize({ width: 375, height: 812 })

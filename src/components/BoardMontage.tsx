@@ -2,6 +2,7 @@ import { useMemo, useState, type CSSProperties, type ReactNode } from 'react'
 import type { Chapter, Scene } from '../db/db'
 import { chronologyOf, momentLabel } from '../lib/chronology'
 import { isPlaceholder, sceneName, type ProjectData } from '../lib/hooks'
+import { Icon } from './Icon'
 
 const WINDOW = 3
 const MAX_OVERVIEW_COLUMNS = 24
@@ -26,7 +27,7 @@ export function BoardMontage({
   data: ProjectData
   dim: (scene: Scene) => boolean
   onOpenEvent: (id: string) => void
-  renderChapter: (group: ChapterGroup) => ReactNode
+  renderChapter: (group: ChapterGroup, focused: boolean) => ReactNode
   renderPool: () => ReactNode
   onAddChapter: () => Promise<Chapter>
 }) {
@@ -60,9 +61,12 @@ export function BoardMontage({
   const bins = Array.from({ length: Math.ceil(groups.length / overviewStep) }, (_, index) => {
     const from = index * overviewStep
     const to = Math.min(from + overviewStep, groups.length)
-    const lines = new Set(groups.slice(from, to).flatMap(({ scenes }) => scenes.flatMap((scene) => scene.lineIds ?? [])))
-    return { from, to, lines, active: from < end && to > start, label: to === from + 1 ? String(to) : `${from + 1}–${to}` }
+    const scenes = groups.slice(from, to).flatMap((group) => group.scenes)
+    const lines = new Set(scenes.flatMap((scene) => scene.lineIds ?? []))
+    return { from, lines, filled: scenes.length > 0, active: from < end && to > start, focused: from <= focus && focus < to, label: to === from + 1 ? String(to) : `${from + 1}–${to}` }
   })
+  const overviewLines = chronological ? data.lines.filter((line) => bins.some((bin) => bin.lines.has(line.id))) : data.lines
+  const showOverview = groups.length > WINDOW || overviewLines.length > 0
   const placeName = chronological ? 'Момент' : 'Глава'
   const progress = `${chronological ? 'Моменты' : 'Главы'} ${end === start + 1 ? end : `${start + 1}–${end}`} из ${groups.length}`
 
@@ -82,14 +86,13 @@ export function BoardMontage({
   return (
     <section className="board-montage" aria-label="Монтажная">
       <div className="row montage-controls">
-        <div className="seg" role="group" aria-label="Порядок сцен">
+        <div className="montage-modes" role="group" aria-label="Порядок сцен">
           <button type="button" aria-pressed={!chronological} onClick={() => setChronological(false)}>Порядок чтения</button>
           <button type="button" aria-pressed={chronological} onClick={() => setChronological(true)}>Хронология событий</button>
         </div>
-        {!chronological && <button type="button" className="btn sm" onClick={() => void onAddChapter().then((chapter) => setChapterFocus(chapter.id))}>+ Глава</button>}
+        {!chronological && <button type="button" className="montage-add-chapter" onClick={() => void onAddChapter().then((chapter) => setChapterFocus(chapter.id))}>+ Глава</button>}
       </div>
-      {groups.length > 0 && (
-        <>
+      {showOverview && groups.length > 0 && (
           <section className="montage-overview" aria-label={chronological ? 'Обзор хронологии' : 'Вся книга'}>
             <div className="row montage-overview-title">
               <strong>{chronological ? 'Все моменты' : 'Вся книга'}</strong>
@@ -104,11 +107,12 @@ export function BoardMontage({
               <div className="montage-map-row montage-map-index">
                 <span>{placeName}</span>
                 {bins.map((bin, index) => (
-                  <div className="montage-map-tick" key={bin.from}>
+                  <div className={`montage-map-tick ${bin.active ? 'montage-map-active' : ''} ${bin.filled ? 'montage-map-filled' : ''}`} key={bin.from}>
                     <button
                       type="button"
                       aria-label={`${placeName} ${bin.label}`}
                       aria-pressed={bin.active}
+                      aria-current={bin.focused ? 'location' : undefined}
                       onClick={() => jump(bin.from)}
                     >
                       {bin.label}
@@ -119,7 +123,7 @@ export function BoardMontage({
                   </div>
                 ))}
               </div>
-              {data.lines.map((line) => (
+              {overviewLines.map((line) => (
                 <div className="montage-map-row" key={line.id} style={{ '--montage-line': line.color } as CSSProperties}>
                   <span className="montage-map-label" title={line.name}>{line.name}</span>
                   {bins.map((bin) => (
@@ -135,30 +139,38 @@ export function BoardMontage({
               ))}
             </div>
           </section>
+      )}
+      {groups.length > WINDOW && (
           <div className="row montage-range">
             <strong aria-live="polite">{progress}</strong>
-            {groups.length > WINDOW && (
-              <div className="row montage-stepper">
-                <button type="button" className="btn sm" aria-label="Предыдущие" disabled={start === 0} onClick={() => step(-1)}>←</button>
-                <button type="button" className="btn sm" aria-label="Следующие" disabled={end === groups.length} onClick={() => step(1)}>→</button>
-              </div>
-            )}
+            <div className="montage-stepper" role="group" aria-label="Перейти к соседним главам или моментам">
+              <button type="button" aria-label="Предыдущие" disabled={start === 0} onClick={() => step(-1)}>←</button>
+              <button type="button" aria-label="Следующие" disabled={end === groups.length} onClick={() => step(1)}>→</button>
+            </div>
           </div>
-          <div className="montage-columns">
-            {chronological ? visible.map((group) => (
-              <section className="montage-moment" key={group.id}>
-                <h3>{group.title}</h3>
-                {group.scenes.length > 1 && <span className="small muted">Одновременно</span>}
-                {group.scenes.map(eventCard)}
-              </section>
-            )) : data.outline.slice(start, end).map(renderChapter)}
-          </div>
-        </>
+      )}
+      {visible.length > 0 && (
+        <div className={`montage-columns ${visible.length === 1 ? 'montage-single' : ''}`} style={{ '--montage-visible': visible.length } as CSSProperties}>
+          {chronological ? visible.map((group, index) => (
+            <section className={`montage-moment ${start + index === focus ? 'montage-focused' : ''}`} key={group.id}>
+              <h3>{group.title}</h3>
+              {group.scenes.length > 1 && <span className="small muted">Одновременно</span>}
+              {group.scenes.map(eventCard)}
+            </section>
+          )) : data.outline.slice(start, end).map((group, index) => renderChapter(group, start + index === focus))}
+        </div>
+      )}
+      {chronological && !moments.length && !unplaced.length && (
+        <div className="montage-empty-events">
+          <Icon name="clock" size={22} />
+          <div><strong>Пока нет событий</strong><p>Добавь сцену в главу, чтобы указать, когда она происходит.</p></div>
+          <button type="button" className="btn sm" onClick={() => setChronological(false)}>К главам</button>
+        </div>
       )}
       {chronological ? (
         unplaced.length > 0 && (
           <details className="montage-unplaced" open={events.length === 0}>
-            <summary>Без времени <span className="small muted">{unplaced.length}</span></summary>
+            <summary><Icon name="clock" size={18} />Без времени <span className="small muted">{unplaced.length}</span><Icon name="down" size={14} /></summary>
             <div className="montage-unplaced-scenes">{unplaced.map(eventCard)}</div>
           </details>
         )
