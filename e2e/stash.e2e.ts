@@ -146,7 +146,6 @@ test.describe('«В запас»', () => {
     await waitSaveTick(page)
     await page.evaluate(() => (location.hash = '#/inbox'))
     await expect(page.getByRole('heading', { name: 'Заметки' })).toBeVisible()
-    await page.getByRole('button', { name: /Привязанные к сценам/ }).click()
     await expect(page.locator('.note-item')).toContainText('из сцены «')
     await page.locator('.note-item').getByRole('button', { name: 'Вернуть в текст', exact: true }).click()
 
