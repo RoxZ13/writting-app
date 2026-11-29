@@ -72,15 +72,21 @@ export async function openChapterPlan(page: Page) {
 }
 
 export async function openWorkspaceTab(page: Page, name: 'Текст' | 'Доска' | 'Герои' | 'Заметки') {
-  const button = page.locator('.tabs:visible').getByRole('button', { name: new RegExp(`^${name}(?:$|[0-9 ])`) })
+  const label = name === 'Доска' ? /^(Доска|Сюжет)$/ : new RegExp(`^${name}(?:$|[0-9 ])`)
+  const button = page.locator('.tabs:visible').getByRole('button', { name: label })
   if (await button.isVisible()) {
     await button.click()
+    return
+  }
+  const plot = page.locator('.write-plot-tool:visible')
+  if (name === 'Доска' && await plot.isVisible()) {
+    await plot.click()
     return
   }
   const menu = page.locator('.write-menu')
   const more = page.locator('.write-top').getByRole('button', { name: 'Ещё', exact: true })
   await more.click()
-  await menu.getByRole('button', { name, exact: true }).click()
+  await menu.getByRole('button', { name: label }).click()
 }
 
 export async function openChapterProgress(page: Page) {

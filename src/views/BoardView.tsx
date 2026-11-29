@@ -7,6 +7,7 @@ import {
   PointerSensor,
   pointerWithin,
   TouchSensor,
+  useDndContext,
   useDroppable,
   useSensor,
   useSensors,
@@ -37,7 +38,7 @@ import {
   type PlanMoveResult,
 } from '../db/repo'
 import { MarkerCard } from '../components/MarkerCard'
-import { Essence } from '../components/Plot'
+import { Essence, EssenceFields } from '../components/Plot'
 import { SceneSheet } from '../components/SceneSheet'
 import type { MoveBoardScene } from '../components/ScenePlacement'
 import { BoardMontage, SceneBranchLabels, type MomentDropTarget } from '../components/BoardMontage'
@@ -45,7 +46,7 @@ import { SceneTransition } from '../components/SceneTransition'
 import { GestureActionButton, SceneActions, SceneGestureButton } from '../components/SceneActions'
 import { StoryLine } from '../components/StoryLine'
 import { HeroBranches } from '../components/HeroBranches'
-import { isPlaceholder, markerPayoffChapter, markerQuiet, markerSetupChapter, markerStatus, sceneName, type ProjectData } from '../lib/hooks'
+import { isLocked, isPlaceholder, markerPayoffChapter, markerQuiet, markerSetupChapter, markerStatus, sceneName, type ProjectData } from '../lib/hooks'
 import { MARKER_STATES, statusOf } from '../lib/status'
 import { InlineEdit, Modal, toast } from '../lib/ui'
 import { deadlineText } from '../lib/stories'
@@ -71,7 +72,13 @@ const montageCollision: CollisionDetection = (args) => {
   })
   const candidates = { ...args, droppableContainers }
   if (!args.pointerCoordinates) return closestCorners(candidates)
-  return pointerWithin(candidates).sort((left, right) => Number(String(left.id).startsWith('col:')) - Number(String(right.id).startsWith('col:')))
+  const pointerY = args.pointerCoordinates.y
+  return pointerWithin(candidates)
+    .sort((left, right) => Number(String(left.id).startsWith('col:')) - Number(String(right.id).startsWith('col:')))
+    .map((hit) => {
+      const rect = args.droppableRects.get(hit.id)
+      return rect ? { ...hit, data: { ...hit.data, side: pointerY < rect.top + rect.height / 2 ? 'before' : 'after' } } : hit
+    })
 }
 
 /** Whether a scene steps back under the chosen lens: another line, no markers, or the hero is not in it. */
@@ -110,6 +117,9 @@ export function BoardView({ data }: { data: ProjectData }) {
   const [openScene, setOpenScene] = useState<string | null>(null)
   const [eventSceneId, setEventSceneId] = useState<string | null>(null)
   const [orderSceneId, setOrderSceneId] = useState<string | null>(null)
+  const [placementSceneId, setPlacementSceneId] = useState<string | null>(null)
+  const [openPremise, setOpenPremise] = useState(false)
+  const montagePool = useRef<HTMLDetailsElement>(null)
   const [moveConflict, setMoveConflict] = useState<SceneOrderConflict | null>(null)
   const [chapterDestination, setChapterDestination] = useState<{ id: string }>()
   const [montageActions, setMontageActions] = useState<string | null>(null)
@@ -119,23 +129,33 @@ export function BoardView({ data }: { data: ProjectData }) {
   const transitionCandidates = [...data.scenes, ...data.pool.scenes].filter((scene) => !isPlaceholder(scene, data))
   const canPlanTransition = (id: string) => transitionCandidates.length > 1
     || (transitionCandidates.length === 1 && transitionCandidates[0].id !== id)
+  const startScene = () => {
+    const pool = montagePool.current
+    if (!pool) return
+    pool.open = true
+    pool.querySelector('input')?.focus()
+  }
+  const closePremise = () => {
+    const field = document.activeElement
+    if (field instanceof HTMLElement && field.closest('.montage-premise-sheet')) field.blur()
+    setOpenPremise(false)
+  }
   const openTransition = (id: string) => {
     setOpenScene(null)
     setEventSceneId(null)
     setOrderSceneId(null)
+    setPlacementSceneId(null)
     setTransitionFrom(id)
   }
   const [openMarker, setOpenMarker] = useState<string | null>(null)
   const [dragging, setDragging] = useState<string | null>(null)
-  const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 8 } }),
-    useSensor(TouchSensor, { activationConstraint: { delay: 250, tolerance: 8 } }),
-    // Space lifts and drops a card; Enter is kept for opening it (see SortableCard).
-    useSensor(KeyboardSensor, {
-      coordinateGetter: sortableKeyboardCoordinates,
-      keyboardCodes: { start: [KeyboardCode.Space], cancel: [KeyboardCode.Esc], end: [KeyboardCode.Space, KeyboardCode.Enter] },
-    }),
-  )
+  const pointerSensor = useSensor(PointerSensor, { activationConstraint: { distance: 8 } })
+  const touchSensor = useSensor(TouchSensor, { activationConstraint: { delay: touchMontage ? 360 : 250, tolerance: 8 } })
+  const keyboardSensor = useSensor(KeyboardSensor, {
+    coordinateGetter: sortableKeyboardCoordinates,
+    keyboardCodes: { start: [KeyboardCode.Space], cancel: [KeyboardCode.Esc], end: [KeyboardCode.Space, KeyboardCode.Enter] },
+  })
+  const sensors = useSensors(touchMontage ? undefined : pointerSensor, touchSensor, touchMontage ? undefined : keyboardSensor)
 
   // Ctrl/⌘ Z takes back the last board action, Ctrl/⌘ Shift Z (and Ctrl Y) does it again. Text fields keep their own undo.
   useEffect(() => {
@@ -170,7 +190,10 @@ export function BoardView({ data }: { data: ProjectData }) {
     onDragEnd: ({ over }) => over ? `Выбрано место: ${place(over.id)}` : 'Перенос отменён',
     onDragCancel: ({ active }) => `Перенос отменён, ${place(active.id)} на месте`,
   }
-  const onDragStart = (e: DragStartEvent) => setDragging(String(e.active.id))
+  const onDragStart = (e: DragStartEvent) => {
+    setDragging(String(e.active.id))
+    if (touchMontage) navigator.vibrate?.(12)
+  }
   const finishMove = (result: PlanMoveResult, label: string) => {
     if (typeof result === 'object') {
       setMoveConflict(result.conflict)
@@ -188,7 +211,7 @@ export function BoardView({ data }: { data: ProjectData }) {
       const result = await undoable('перенос сцены', () => movePlannedScene(sceneId, destination))
       if (touchMontage && result === 'moved' && destination.chapterId !== 'pool') setChapterDestination({ id: destination.chapterId })
       const target = data.chapterById.get(destination.chapterId)?.title
-      return finishMove(result, target ? `Сцена перенесена в «${target}»` : 'Сцена перенесена')
+      return finishMove(result, target ? touchMontage ? `В «${target}»` : `Сцена перенесена в «${target}»` : 'Сцена перенесена')
     } catch {
       toast('Не удалось перенести сцену')
       return false
@@ -227,10 +250,8 @@ export function BoardView({ data }: { data: ProjectData }) {
     const target = data.sceneById.get(over)
     if (!target) return
     const moving = data.sceneById.get(sceneId)
-    const event = e.activatorEvent
-    const after = event instanceof MouseEvent && view === 'montage'
-      ? event.clientY + e.delta.y > e.over!.rect.top + e.over!.rect.height / 2
-      : moving?.chapterId === target.chapterId && moving.order < target.order
+    const side = e.collisions?.[0]?.data?.side
+    const after = side ? side === 'after' : moving?.chapterId === target.chapterId && moving.order < target.order
     void placeScene(sceneId, { chapterId: target.chapterId, slot: after ? { after: over } : { before: over } })
   }
 
@@ -259,19 +280,17 @@ export function BoardView({ data }: { data: ProjectData }) {
   }
 
   const renderTouchScene = touchMontage ? (scene: Scene) => (
-    <TimelineScene
+    <MobileMontageScene
       key={scene.id}
       data={data}
       scene={scene}
       lens={lens}
-      montage
-      onOpen={() => { setMontageActions(null); setOpenScene(scene.id) }}
-      onEdit={() => setOpenScene(scene.id)}
+      onOpen={() => { setPlacementSceneId(null); setMontageActions(null); setOpenScene(scene.id) }}
+      onPickPosition={() => { setPlacementSceneId(scene.id); setOpenScene(scene.id) }}
       onTransition={canPlanTransition(scene.id) ? () => openTransition(scene.id) : undefined}
       actionsOpen={montageActions === scene.id}
       onActions={() => setMontageActions((id) => id === scene.id ? null : scene.id)}
       onCloseActions={() => setMontageActions(null)}
-      onMove={placeScene}
     />
   ) : undefined
   const renderChapter = ({ chapter, scenes }: ProjectData['outline'][number], focused = false) => {
@@ -303,7 +322,7 @@ export function BoardView({ data }: { data: ProjectData }) {
       {phone && view !== 'montage' && <h1 className="sr-only">Доска</h1>}
       {phone && view !== 'montage' && <ContinueCard data={data} />}
       <div className={`board-bar ${phone && !filters && view !== 'montage' ? 'phone-empty' : ''}`}>
-        {(!phone || view === 'montage') && <h1>Доска</h1>}
+        {(!phone || view === 'montage') && <h1>{touchMontage ? 'Сюжет' : 'Доска'}</h1>}
         {/* Filters only once there is something to filter; «+ линия» is always there. */}
         {filters && view !== 'montage' && <span className="lens-label hide-sm">Показать:</span>}
         <details className={`board-filter-fold ${filters ? 'has-filters' : ''}`} open={view !== 'montage' && (!phone || !filters) ? true : undefined}>
@@ -384,7 +403,7 @@ export function BoardView({ data }: { data: ProjectData }) {
 
       <AskLock data={data} />
       {fromHeroes && <HeroBranches data={data} onClose={() => setFromHeroes(false)} />}
-      <Essence project={data.project} />
+      {!touchMontage && <Essence project={data.project} />}
 
       {lens.kind === 'markers' && (
         <div className="lens-note">
@@ -416,6 +435,7 @@ export function BoardView({ data }: { data: ProjectData }) {
       ) : (
         <DndContext
           sensors={sensors}
+          autoScroll={touchMontage ? { threshold: { x: .04, y: .08 }, acceleration: 6 } : true}
           accessibility={{
             announcements,
             screenReaderInstructions: { draggable: 'Пробел поднимает карточку, стрелки двигают, пробел кладёт, Escape отменяет. Enter открывает сцену.' },
@@ -432,15 +452,17 @@ export function BoardView({ data }: { data: ProjectData }) {
               onOpenEvent={(id) => { setEventSceneId(id); setOpenScene(id) }}
               renderChapter={renderChapter}
               renderPool={() => (
-                <details className="montage-pool" open={!touchMontage || !data.chapters.length ? true : undefined}>
+                <details ref={montagePool} className="montage-pool" open={!touchMontage || data.pool.scenes.length > 0 || !data.scenes.some((item) => !isPlaceholder(item, data)) ? true : undefined}>
                   <summary><Icon name="inbox" size={18} />Пока без места
                     {data.pool.scenes.length > 0 && <span className="small muted">{formatScenes(data.pool.scenes.length)}</span>}
                     <Icon name="down" size={14} />
                   </summary>
-                  <PoolColumn data={data} lens={lens} onOpenScene={setOpenScene} montage renderTouchScene={renderTouchScene} />
+                  <PoolColumn data={data} lens={lens} onOpenScene={setOpenScene} montage mobileStarter={touchMontage} renderTouchScene={renderTouchScene} />
                 </details>
               )}
               onAddChapter={() => newChapter(data)}
+              onOpenPremise={() => setOpenPremise(true)}
+              onStartScene={startScene}
             />
           ) : (
             <div className="board">
@@ -449,7 +471,8 @@ export function BoardView({ data }: { data: ProjectData }) {
               <button className="add-column" onClick={() => void newChapter(data)}>+ Глава</button>
             </div>
           )}
-          <DragOverlay>{ghost ? (
+          <DragOverlay dropAnimation={touchMontage ? null : undefined}
+            modifiers={touchMontage ? [({ transform }) => ({ ...transform, y: transform.y - 44 })] : undefined}>{ghost ? (
             <Card data={data} scene={ghost} lens={lens} montage={view === 'montage'} overlay />
           ) : dragging && isChapterDrop(dragging) ? (
             <div className="montage-chapter-ghost"><Icon name="plan" size={18} /><strong>{data.chapterById.get(dragging.slice(4))?.title}</strong></div>
@@ -457,13 +480,21 @@ export function BoardView({ data }: { data: ProjectData }) {
         </DndContext>
       )}
 
+      {openPremise && <Modal label="Замысел" className="montage-premise-sheet" onClose={closePremise}>
+        <div className="stack">
+          <h2>Замысел</h2>
+          <EssenceFields project={data.project} />
+          <button type="button" className="btn primary" onClick={closePremise}>Готово</button>
+        </div>
+      </Modal>}
       {sceneInSheet && !moveConflict && (
         <SceneSheet
           data={data}
           scene={sceneInSheet}
-          onClose={() => { setOpenScene(null); setEventSceneId(null); setOrderSceneId(null) }}
+          onClose={() => { setOpenScene(null); setEventSceneId(null); setOrderSceneId(null); setPlacementSceneId(null) }}
           chronologyOpen={eventSceneId === sceneInSheet.id}
           orderOpen={orderSceneId === sceneInSheet.id}
+          placementOpen={placementSceneId === sceneInSheet.id}
           onMove={placeScene}
           montage={view === 'montage'}
           onTransition={canPlanTransition(sceneInSheet.id) ? () => openTransition(sceneInSheet.id) : undefined}
@@ -479,6 +510,7 @@ export function BoardView({ data }: { data: ProjectData }) {
                 setOpenScene(moveConflict.ownerId)
                 setOrderSceneId(moveConflict.ownerId)
                 setEventSceneId(null)
+                setPlacementSceneId(null)
                 setMoveConflict(null)
               }}>Изменить связь</button>
               <button className="btn ghost" onClick={() => setMoveConflict(null)}>Оставить на месте</button>
@@ -677,6 +709,10 @@ function Column({
             </div>
           </details>
         </div>
+        {touchMontage && locked && <div className="montage-chapter-lock">
+          <span>Глава зафиксирована</span>
+          <button type="button" className="link" onClick={() => edit('открепление главы', { locked: undefined })}>Открепить главу</button>
+        </div>}
         {(!touchMontage || !folded) && <InlineEdit
           className="column-goal"
           multiline
@@ -888,11 +924,12 @@ function MarkerLinks({ list, onOpen }: { list: Marker[]; onOpen: (id: string) =>
   )
 }
 
-function PoolColumn({ data, lens, onOpenScene, montage, renderTouchScene }: {
+function PoolColumn({ data, lens, onOpenScene, montage, mobileStarter, renderTouchScene }: {
   data: ProjectData
   lens: Lens
   onOpenScene: (id: string) => void
   montage?: boolean
+  mobileStarter?: boolean
   renderTouchScene?: (scene: Scene) => React.ReactNode
 }) {
   const { setNodeRef, isOver } = useDroppable({ id: 'col:pool' })
@@ -910,7 +947,7 @@ function PoolColumn({ data, lens, onOpenScene, montage, renderTouchScene }: {
       <header className="column-head">
         {!montage && <div className="column-title pool-title">Пока без места</div>}
         {!montage && <div className="column-meta">{scenes.length ? `${formatScenes(scenes.length)} — перетащи в главу` : 'Идеи сцен, пока без главы'}</div>}
-        <ThreeParts data={data} />
+        <ThreeParts data={data} mobileStarter={mobileStarter} />
       </header>
       <SortableContext items={scenes.map((s) => s.id)} strategy={verticalListSortingStrategy}>
         <div className="cards">
@@ -934,9 +971,11 @@ function PoolColumn({ data, lens, onOpenScene, montage, renderTouchScene }: {
  * Only scenes so far, no chapters yet: three big parts are easier to sort into than chapters.
  * The empty starter chapter becomes «Начало»; the parts can be split into chapters later.
  */
-function ThreeParts({ data }: { data: ProjectData }) {
+function ThreeParts({ data, mobileStarter }: { data: ProjectData; mobileStarter?: boolean }) {
   const planned = data.scenes.some((s) => !isPlaceholder(s, data))
-  if (data.pool.scenes.length < 2 || planned || data.chapters.length > 1) return null
+  const starter = data.chapters[0]
+  if (planned || data.chapters.length > 1 || starter?.locked) return null
+  if (mobileStarter ? starter && (starter.title !== 'Глава 1' || starter.goal.trim()) : data.pool.scenes.length < 2) return null
   // A double click would make two «Середина» and two «Финал» (audit B-035), so only one run at a time.
   const make = async () => {
     const done = await once('three-parts', () =>
@@ -951,7 +990,7 @@ function ThreeParts({ data }: { data: ProjectData }) {
         return true
       }),
     )
-    if (done) toastUndo('Перетащи сцены в части. Порядок внутри — тоже перетаскиванием. Потом часть можно разделить на главы')
+    if (done) toastUndo(mobileStarter ? 'Добавлены начало, середина и финал' : 'Перетащи сцены в части. Порядок внутри — тоже перетаскиванием. Потом часть можно разделить на главы')
   }
   return (
     <button className="link small three-parts" onClick={() => void make()}>
@@ -1305,11 +1344,49 @@ function TimelineChapterActions({
   )
 }
 
+function MobileMontageScene({ data, scene, lens, onOpen, onPickPosition, onTransition, actionsOpen, onActions, onCloseActions }: {
+  data: ProjectData
+  scene: Scene
+  lens: Lens
+  onOpen: () => void
+  onPickPosition: () => void
+  onTransition?: () => void
+  actionsOpen: boolean
+  onActions: () => void
+  onCloseActions: () => void
+}) {
+  const locked = isLocked(data, scene.chapterId)
+  const { setNodeRef, setActivatorNodeRef, listeners, isDragging, isOver } = useSortable({ id: scene.id, disabled: locked })
+  const { collisions } = useDndContext()
+  const side = isOver && !isDragging ? collisions?.[0]?.data?.side : undefined
+  const name = sceneName(data, scene)
+  const current = data.project.lastSceneId === scene.id && !storyEmpty(data)
+  const sub = scene.goal || scene.excerpt
+  return <div className="montage-touch-item" data-scene-id={scene.id}>
+    <div ref={setNodeRef} className="montage-touch-card" data-dragging={isDragging || undefined} data-drop-at={side}>
+      <button type="button" ref={setActivatorNodeRef} {...listeners}
+        className={`tl-scene card-scene ${current ? 'current' : ''} ${dims(lens, scene, data) ? 'dim' : ''} ${scene.node ? 'node' : ''}`}
+        aria-label={name} aria-description={locked ? 'Глава зафиксирована' : 'Удержи и потяни для переноса'}
+        onContextMenu={(event) => event.preventDefault()} onClick={onOpen}>
+        {scene.node ? <span className="ln-key" title="Ключевая сцена" /> : <span className="status-dot" style={{ background: statusOf(scene.status).color }} />}
+        <span className="tl-text">
+          <span className="tl-name">{name}</span>
+          <SceneBranchLabels data={data} scene={scene} />
+          {sub && <span className="tl-sub">{sub}</span>}
+        </span>
+      </button>
+      <button type="button" className="montage-scene-more" aria-label={`Действия со сценой «${name}»`} aria-expanded={actionsOpen} onClick={onActions}>
+        <Icon name="more" size={18} />
+      </button>
+    </div>
+    {actionsOpen && <SceneActions data={data} scene={scene} onClose={onCloseActions} onPickPosition={onPickPosition} onTransition={onTransition} />}
+  </div>
+}
+
 function TimelineScene({
   data,
   scene,
   lens,
-  montage,
   onOpen,
   onEdit,
   onTransition,
@@ -1321,7 +1398,6 @@ function TimelineScene({
   data: ProjectData
   scene: Scene
   lens: Lens
-  montage?: boolean
   onOpen: () => void
   onEdit: () => void
   onTransition?: () => void
@@ -1336,11 +1412,10 @@ function TimelineScene({
   const sub = scene.goal || scene.excerpt
   return (
     <div className={`gesture-item ${actionsOpen ? 'actions-open' : ''}`} data-scene-id={scene.id}>
-      <SceneGestureButton className={`tl-scene ${montage ? 'card-scene' : ''} ${dim ? 'dim' : ''} ${current ? 'current' : ''} ${scene.node ? 'node' : ''}`} onOpen={onOpen} onActions={onActions}>
+      <SceneGestureButton className={`tl-scene ${dim ? 'dim' : ''} ${current ? 'current' : ''} ${scene.node ? 'node' : ''}`} onOpen={onOpen} onActions={onActions}>
         {scene.node ? <span className="ln-key" title="Ключевая сцена" /> : <span className="status-dot" style={{ background: statusOf(scene.status).color }} />}
         <span className="tl-text">
           <span className={`tl-name ${scene.title.trim() ? '' : 'untitled'}`}>{sceneName(data, scene)}</span>
-          {montage && <SceneBranchLabels data={data} scene={scene} />}
           {sub && <span className="tl-sub">{sub}</span>}
         </span>
         {markers.length > 0 && <span className="tl-mk">✦ {markers.length}</span>}

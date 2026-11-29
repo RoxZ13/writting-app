@@ -14,7 +14,7 @@ import { SceneChronology } from './SceneChronology'
 import { SceneOrderRules, ScenePlacement, type MoveBoardScene } from './ScenePlacement'
 
 /** Quick edit of a scene from the board: what happens, lines, people, markers. No editor needed. */
-export function SceneSheet({ data, scene, onClose, onTransition, chronologyOpen, orderOpen, onMove, montage }: { data: ProjectData; scene: Scene; onClose: () => void; onTransition?: () => void; chronologyOpen?: boolean; orderOpen?: boolean; onMove: MoveBoardScene; montage?: boolean }) {
+export function SceneSheet({ data, scene, onClose, onTransition, chronologyOpen, orderOpen, placementOpen, onMove, montage }: { data: ProjectData; scene: Scene; onClose: () => void; onTransition?: () => void; chronologyOpen?: boolean; orderOpen?: boolean; placementOpen?: boolean; onMove: MoveBoardScene; montage?: boolean }) {
   const sheetRef = useRef<HTMLDivElement>(null)
   useModal(sheetRef)
   const [title, setTitle] = useState(scene.title)
@@ -111,7 +111,7 @@ export function SceneSheet({ data, scene, onClose, onTransition, chronologyOpen,
         <button className="btn primary" onClick={() => go({ view: 'write', sceneId: scene.id })}>
           Писать эту сцену →
         </button>
-        {montage && <ScenePlacement key={scene.id} data={data} scene={scene} onMove={onMove} />}
+        {montage && <ScenePlacement key={scene.id} data={data} scene={scene} onMove={onMove} expanded={placementOpen} />}
         {!montage && phone && where}
         {!montage && !phone && plotControls}
 

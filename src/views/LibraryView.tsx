@@ -128,10 +128,10 @@ function StoryCard({
   const showStep = nextStep || (chapterDeadline && nextChapter?.title)
   return (
     <article className={`story ${current ? 'current' : ''}`}>
-      <BookCover project={p} onClick={() => onOpen('text')} onActions={openSettings} />
+      <BookCover project={p} onClick={() => onOpen()} onActions={openSettings} />
       <div className="story-body">
         <div className="story-heading">
-          <GestureActionButton className="story-title" onOpen={() => onOpen('text')} onActions={openSettings}
+          <GestureActionButton className="story-title" onOpen={() => onOpen()} onActions={openSettings}
             ariaDescription="Зажми или нажми правой кнопкой для настроек истории" ariaExpanded={settingsOpen} swipe={false}>
             <span>{p.title}</span>
           </GestureActionButton>

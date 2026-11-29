@@ -363,7 +363,7 @@ export function WriteView({ data, sceneId, onSearch }: { data: ProjectData; scen
     else toast('Сначала нужно сохранить текст. Попробуй ещё раз.')
   }
   const sectionTools: MenuTool[] = [
-    ['plan', 'Доска', '', () => go({ view: 'board' })],
+    ['plan', compact ? 'Сюжет' : 'Доска', '', () => go({ view: 'board' })],
     ['people', 'Герои', '', () => go({ view: 'characters' })],
     ['inbox', 'Заметки', '', () => go({ view: 'inbox' })],
   ]
@@ -408,6 +408,7 @@ export function WriteView({ data, sceneId, onSearch }: { data: ProjectData; scen
               {savingSession ? 'Сохраняю…' : writingSession ? 'Готово' : 'Писать'}
             </button>
           )}
+          {compact && !writingSession && <button type="button" className="tool write-plot-tool" onClick={() => go({ view: 'board' })}>Сюжет</button>}
           <div className="crumbs">
             {!wholeChapter && <span className="hide-sm" style={{ whiteSpace: 'nowrap' }}>{chapter?.title} ›</span>}
             <span className="crumb-scene">{wholeChapter ? chapter?.title : sceneName(data, scene)}</span>

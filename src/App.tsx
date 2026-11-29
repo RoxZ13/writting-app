@@ -251,10 +251,10 @@ export function App() {
               </button>
             ))}
           </nav>
-          <button className="lib-back" onClick={() => go({ view: lastView(data.project.id) })}>
+          {route.view !== 'library' && <button className="lib-back" onClick={() => go({ view: lastView(data.project.id) })}>
             <span aria-hidden="true">←</span>
             <span className="lib-back-title">{data.project.title}</span>
-          </button>
+          </button>}
         </aside>
         <main className="lib-main">
           {route.view === 'library' && <LibraryView projects={projects} currentId={data.project.id} onOpen={selectProject} />}
@@ -318,8 +318,10 @@ function AppHeader({ data, route, sceneId, safety, onSearch }: { data: ProjectDa
           <span className="slash">/</span>
           <button className="project-name project-home" aria-label={`Все истории · ${data.project.title}`} onClick={() => go({ view: 'library' })}>
             <span className="project-home-back" aria-hidden="true">‹</span>
+            <span className="project-home-mobile">Все истории</span>
             <span className="project-home-title">{data.project.title}</span>
           </button>
+          <span className="project-current-title" title={data.project.title}>{data.project.title}</span>
           <button className="project-book-settings icon-btn" aria-label="Параметры книги" onClick={() => go({ view: 'book' })}>
             <Icon name="settings" size={16} />
           </button>
@@ -337,12 +339,12 @@ function AppHeader({ data, route, sceneId, safety, onSearch }: { data: ProjectDa
         {chapterTitle && <span className="mobile-current-chapter" title={chapterTitle}>{chapterTitle}</span>}
         <WorkspaceTabs className="tabs tabs-desktop" route={route} inbox={inbox} onSearch={onSearch} />
       </header>
-      <WorkspaceTabs className="tabs tabs-mobile" route={route} inbox={inbox} onSearch={onSearch} />
+      <WorkspaceTabs className="tabs tabs-mobile" route={route} inbox={inbox} onSearch={onSearch} mobile />
     </>
   )
 }
 
-function WorkspaceTabs({ className, route, inbox, onSearch }: { className: string; route: Route; inbox: number; onSearch: () => void }) {
+function WorkspaceTabs({ className, route, inbox, onSearch, mobile }: { className: string; route: Route; inbox: number; onSearch: () => void; mobile?: boolean }) {
   return (
     <nav className={className} aria-label="Разделы книги">
         {TABS.map((t) => (
@@ -354,7 +356,7 @@ function WorkspaceTabs({ className, route, inbox, onSearch }: { className: strin
             <span className="tab-ico">
               <Icon name={t.ico} />
             </span>
-            <span className="tab-label">{t.label}</span>
+            <span className="tab-label">{mobile && t.view === 'board' ? 'Сюжет' : t.label}</span>
           </button>
         ))}
         <button className="tab-aux hide-on-phone" title={`Поиск по истории${hotkey(' (⌘/Ctrl + Shift + F)')}`} onClick={onSearch}>

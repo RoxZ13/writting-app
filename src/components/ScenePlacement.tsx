@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { Scene } from '../db/db'
 import { changeSceneOrderRule, type SceneDestination } from '../db/repo'
 import { isLocked, isPlaceholder, sceneName, type ProjectData } from '../lib/hooks'
@@ -7,8 +7,14 @@ import { toastUndo, undoable } from '../lib/undo'
 
 export type MoveBoardScene = (sceneId: string, destination: SceneDestination) => Promise<boolean>
 
-export function ScenePlacement({ data, scene, onMove }: { data: ProjectData; scene: Scene; onMove: MoveBoardScene }) {
-  const [open, setOpen] = useState(false)
+export function ScenePlacement({ data, scene, onMove, expanded = false }: { data: ProjectData; scene: Scene; onMove: MoveBoardScene; expanded?: boolean }) {
+  const [open, setOpen] = useState(expanded)
+  const section = useRef<HTMLDetailsElement>(null)
+  useEffect(() => {
+    if (!expanded) return
+    const frame = requestAnimationFrame(() => section.current?.scrollIntoView({ block: 'nearest' }))
+    return () => cancelAnimationFrame(frame)
+  }, [expanded])
   const [chapterId, setChapterId] = useState(scene.chapterId === data.pool.chapter?.id ? 'pool' : scene.chapterId)
   const [slot, setSlot] = useState('end')
   const [busy, setBusy] = useState(false)
@@ -25,7 +31,7 @@ export function ScenePlacement({ data, scene, onMove }: { data: ProjectData; sce
     }
   }
   return (
-    <details className="scene-placement" open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
+    <details ref={section} className="scene-placement" open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
       <summary>Переместить сцену</summary>
       <div className="scene-placement-fields">
         <label>Куда<select className="select" value={chapterId} onChange={(e) => { setChapterId(e.target.value); setSlot('end') }}>

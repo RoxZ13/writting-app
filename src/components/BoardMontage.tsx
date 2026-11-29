@@ -44,7 +44,7 @@ function EventCard({ data, scene, dim, touch, onOpen }: { data: ProjectData; sce
 }
 
 export function BoardMontage({
-  data, touch, chapterDestination, dim, onOpenEvent, renderChapter, renderPool, onAddChapter,
+  data, touch, chapterDestination, dim, onOpenEvent, renderChapter, renderPool, onAddChapter, onOpenPremise, onStartScene,
 }: {
   data: ProjectData
   touch: boolean
@@ -54,13 +54,29 @@ export function BoardMontage({
   renderChapter: (group: ChapterGroup, focused: boolean) => ReactNode
   renderPool: () => ReactNode
   onAddChapter: () => Promise<Chapter>
+  onOpenPremise: () => void
+  onStartScene: () => void
 }) {
   const { active } = useDndContext()
   const draggedEvent = String(active?.id ?? '').startsWith('event:') ? String(active?.id).slice(6) : undefined
   const [chronological, setChronological] = useState(false)
-  const [chapterFocus, setChapterFocus] = useState(data.sceneById.get(data.project.lastSceneId ?? '')?.chapterId ?? '')
+  const focusKey = `manuscript.montage.chapter.${data.project.id}`
+  const [chapterFocus, setChapterFocus] = useState(() => {
+    const current = data.sceneById.get(data.project.lastSceneId ?? '')?.chapterId ?? ''
+    if (!touch) return current
+    try {
+      const saved = sessionStorage.getItem(focusKey)
+      return saved && data.chapterIndex.has(saved) ? saved : current
+    } catch {
+      return current
+    }
+  })
   const [eventFocus, setEventFocus] = useState('')
   useEffect(() => { if (chapterDestination) setChapterFocus(chapterDestination.id) }, [chapterDestination])
+  useEffect(() => {
+    if (!touch || !chapterFocus) return
+    try { sessionStorage.setItem(focusKey, chapterFocus) } catch { /* private storage may be restricted */ }
+  }, [touch, chapterFocus, focusKey])
   const reading = useMemo<OverviewGroup[]>(() => data.outline.map(({ chapter, scenes }) => ({
     id: chapter.id, title: chapter.title, scenes: scenes.filter((scene) => !isPlaceholder(scene, data)),
   })), [data])
@@ -102,6 +118,13 @@ export function BoardMontage({
 
   return (
     <section className="board-montage" aria-label="Монтажная">
+      {touch && !chronological && <div className="montage-starter">
+        <button type="button" className="montage-premise" onClick={onOpenPremise}>
+          <Icon name="note" size={17} /><span><strong>Замысел</strong>{data.project.premise && <small>{data.project.premise}</small>}</span>
+          <Icon name="right" size={14} />
+        </button>
+        <button type="button" className="btn primary" onClick={onStartScene}>+ Сцена</button>
+      </div>}
       <div className="row montage-controls">
         <div className="montage-modes" role="group" aria-label="Порядок сцен">
           <button type="button" aria-pressed={!chronological} onClick={() => setChronological(false)}>Порядок чтения</button>
@@ -194,12 +217,13 @@ export function BoardMontage({
         </div>
       ) : (
         <div className="montage-workspace">
+          {touch && renderPool()}
           {visible.length > 0 && <SortableContext items={visible.map((group) => `col:${group.id}`)} strategy={rectSortingStrategy}>
             <div className={`montage-columns ${visible.length === 1 ? 'montage-single' : ''}`} style={columnsStyle}>
               {data.outline.slice(start, end).map((group, index) => renderChapter(group, start + index === focus))}
             </div>
           </SortableContext>}
-          {renderPool()}
+          {!touch && renderPool()}
         </div>
       )}
       {chronological && !moments.length && !unplaced.length && (
