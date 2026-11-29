@@ -197,7 +197,7 @@ function StoryCard({
         {(showStep || deadline) && <div className="story-plan">
           {showStep && (
             <button className="story-next" onClick={() => nextStep
-              ? onOpen('text')
+              ? onOpen()
               : plan?.sceneId ? onOpen('text', plan.sceneId) : onOpen('board')}>
               <span><span className="story-next-label">Дальше · </span>{showStep}</span>
               <Icon name="right" size={15} />

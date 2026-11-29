@@ -20,8 +20,10 @@ export interface Project extends Base {
   workId?: string
   editionNumber?: number
   previousEditionId?: string
-  /** Where the author stopped last time — synced so "Continue" works on every device. */
+  /** Legacy scene bookmark, also maintained when text is edited. */
   lastSceneId?: string
+  /** Updated with a manuscript edit, independently of navigation. */
+  lastWriting?: { sceneId: string; position: number; editedAt: number }
   /** About the book: the header of an imported file (fandom, pairing, summary…) or the author's own words. */
   description?: string
   /** "Note to future self", written when finishing a session. */

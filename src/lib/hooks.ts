@@ -28,6 +28,16 @@ export interface ProjectData {
   chapterIndex: Map<string, number>
 }
 
+export function writingScene(data: ProjectData): Scene | undefined {
+  const { lastWriting, lastSceneId } = data.project
+  const edited = lastWriting && data.sceneById.get(lastWriting.sceneId)
+  if (edited) return edited
+  const written = (scene: Scene) => (scene.charCount ?? 0) > 0 || scene.wordCount > 0
+  const legacy = lastSceneId && data.sceneById.get(lastSceneId)
+  if (legacy && written(legacy)) return legacy
+  return data.scenes.find(written)
+}
+
 export function useProjects() {
   return useLiveQuery(async () => alive(await db.projects.toArray()).sort((a, b) => b.updatedAt - a.updatedAt), [])
 }

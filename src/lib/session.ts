@@ -4,6 +4,7 @@ import type { Editor } from '@tiptap/react'
 export const session: {
   sceneId?: string
   editor?: Editor | null
+  flushEditor?: () => Promise<boolean>
   /** Text to select once the next scene opens (from book search). */
   find?: string
   /** A stashed note to put back into the text as soon as its scene's editor is ready («Вернуть в текст»). */

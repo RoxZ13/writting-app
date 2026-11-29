@@ -5,7 +5,7 @@ import { makeExcerpt } from './importer'
 import { docCharCount, docParagraphs, docWordCount } from './text'
 
 const DERIVED_SCENE_FIELDS = new Set(['charCount', 'wordCount', 'excerpt', 'lastPos'])
-const DERIVED_PROJECT_FIELDS = new Set(['lastSceneId', 'progress'])
+const DERIVED_PROJECT_FIELDS = new Set(['lastSceneId', 'lastWriting', 'progress'])
 const INTERNAL_FIELDS = new Set(['id', 'projectId', 'createdAt', 'updatedAt', 'syncRev', 'syncVersion'])
 
 const same = (a: unknown, b: unknown) => a === b || JSON.stringify(a) === JSON.stringify(b)

@@ -83,11 +83,11 @@ export function SceneSheet({ data, scene, onClose, onTransition, chronologyOpen,
   return createPortal(
     <>
       <div className="sheet-back" onClick={onClose} />
-      <div className="sheet" role="dialog" aria-modal="true" aria-label="Сцена" tabIndex={-1} ref={sheetRef}>
-        <div className="row" style={{ flexWrap: 'nowrap' }}>
+      <div className="sheet scene-sheet" role="dialog" aria-modal="true" aria-label="Сцена" tabIndex={-1} ref={sheetRef}>
+        <div className="row scene-sheet-heading">
           <span className="eyebrow">{data.chapterById.get(scene.chapterId)?.title}</span>
           <span className="spacer" />
-          <button className="icon-btn" onClick={onClose} aria-label="Закрыть">
+          <button className="icon-btn scene-sheet-close" onClick={onClose} aria-label="Закрыть">
             <Icon name="close" size={15} />
           </button>
         </div>
@@ -138,7 +138,7 @@ export function SceneSheet({ data, scene, onClose, onTransition, chronologyOpen,
           </details>
         )}
 
-        <SceneChronology data={data} scene={scene} expanded={chronologyOpen} />
+        {chronologyOpen && <SceneChronology data={data} scene={scene} expanded />}
         <SceneOrderRules key={scene.id} data={data} scene={scene} expanded={orderOpen} />
         <details className="sheet-more">
           <summary>Ещё</summary>
@@ -199,6 +199,7 @@ export function SceneSheet({ data, scene, onClose, onTransition, chronologyOpen,
             </button>
           </div>
         </details>
+        <footer className="scene-sheet-footer"><button type="button" className="btn" onClick={onClose}>Готово</button></footer>
       </div>
     </>,
     modalRoot(),

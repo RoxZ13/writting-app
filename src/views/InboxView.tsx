@@ -45,6 +45,7 @@ export function InboxView({ data }: { data: ProjectData }) {
     <div>
       <div className="toolbar">
         <h1 style={{ marginRight: 'auto' }}>Заметки</h1>
+        <button className="btn" onClick={() => go({ view: 'inbox', organize: true })}>Разобрать по главам</button>
         <button className="btn primary" aria-expanded={composing} onClick={() => setComposing((open) => !open)}>
           {composing ? 'Свернуть' : '+ Заметка'}
         </button>

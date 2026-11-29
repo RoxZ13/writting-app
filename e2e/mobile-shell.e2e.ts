@@ -49,9 +49,15 @@ test('the status-bar inset leaves room for the book title and the writer toolbar
       const header = document.querySelector('.app-header')!.getBoundingClientRect()
       const title = document.querySelector('.project-home')!.getBoundingClientRect()
       const toolbar = document.querySelector('.write-top')!.getBoundingClientRect()
-      return { titleTop: title.top, titleBottom: title.bottom, headerBottom: header.bottom, toolbarTop: toolbar.top }
+      const chapter = document.querySelector('.mobile-current-chapter')!.getBoundingClientRect()
+      const safety = document.querySelector('.data-safety')!.getBoundingClientRect()
+      return { titleTop: title.top, titleBottom: title.bottom, headerBottom: header.bottom, toolbarTop: toolbar.top,
+        chapterTop: chapter.top, chapterLeft: chapter.left, chapterRight: chapter.right, titleRight: title.right, safetyLeft: safety.left }
     })
     expect(geometry.titleTop).toBeGreaterThanOrEqual(62)
+    expect(geometry.chapterTop).toBeGreaterThanOrEqual(62)
+    expect(geometry.chapterLeft).toBeGreaterThanOrEqual(geometry.titleRight)
+    expect(geometry.chapterRight).toBeLessThanOrEqual(geometry.safetyLeft)
     expect(geometry.titleBottom).toBeLessThanOrEqual(geometry.headerBottom)
     expect(geometry.toolbarTop).toBeGreaterThanOrEqual(geometry.headerBottom)
   }
@@ -218,13 +224,10 @@ test('the chapter navigator does not add a scene level to a whole chapter', asyn
   await startStory(page)
   await page.getByRole('button', { name: 'Главы', exact: true }).click()
 
-  const navigator = page.locator('.write-side')
+  const navigator = page.locator('.chapter-documents')
   await expect(navigator).toBeVisible()
-  await expect(navigator.locator('.navi-head')).toBeHidden()
-  await expect(navigator.locator('.navi-scenes')).toHaveCount(0)
-  const chapter = navigator.locator('.navi-row').filter({ hasText: 'Глава 1' })
-  await expect(chapter).not.toHaveAttribute('aria-expanded')
-  await chapter.click()
+  await expect(navigator.getByRole('button', { name: 'Сцены' })).toHaveCount(0)
+  await navigator.getByRole('button', { name: 'Глава 1', exact: true }).click()
   await expect(navigator).toBeHidden()
   await expect(page.locator('.ProseMirror')).toBeVisible()
 })
@@ -239,7 +242,7 @@ test('rare page controls stay under More and the chapter panel speaks about the 
   await expect(page.locator('.typo-font-anchor > .tool')).toBeHidden()
   await expect(page.locator('.plan-tool')).toBeHidden()
   await page.getByRole('button', { name: 'Ещё' }).click()
-  await expect(page.getByRole('button', { name: 'Быстрая заметка' })).toBeVisible()
+  await expect(page.getByRole('button', { name: '+ Заметка', exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Найти и заменить' })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Экспорт Word' })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Шрифт и вид страницы' })).toHaveCount(0)
@@ -270,6 +273,8 @@ test('the phone library is a compact picker and opens a story from its title', a
   await expect(story.getByRole('button', { name: 'Продолжить' })).toBeHidden()
 
   await story.locator('.story-title').click()
+  await expect(page.getByRole('heading', { name: 'Главы', exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Глава 1', exact: true }).click()
   await expect(page.locator('.ProseMirror')).toBeVisible()
   await expect.poll(() => page.evaluate(() => location.hash)).toMatch(/#\/text/)
 })

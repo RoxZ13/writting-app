@@ -3,10 +3,10 @@ import { db } from './db/db'
 import { isReviewableConflict, isUnreviewedSyncVersion } from './lib/conflicts'
 import { useCallback, useEffect, useState } from 'react'
 import { getCloudConfig, getSyncStatus, onSyncStatus, startCloudSync, type SyncStatus } from './db/cloud'
-import { useProjectData, useProjects, type ProjectData } from './lib/hooks'
+import { writingScene, useProjectData, useProjects, type ProjectData } from './lib/hooks'
 import { recountChars, recountWords, tidyImportedScenes } from './db/repo'
 import { go, useRoute, type Route } from './lib/router'
-import { getCurrentProjectId, hotkey, returnFocus, setCurrentProjectId } from './lib/session'
+import { getCurrentProjectId, hotkey, returnFocus, session, setCurrentProjectId } from './lib/session'
 import { toast, Toaster } from './lib/ui'
 import { Icon } from './components/Icon'
 import { QuickCapture } from './components/QuickCapture'
@@ -15,6 +15,8 @@ import { SearchModal } from './components/SearchModal'
 import { BoardView } from './views/BoardView'
 import { CharactersView } from './views/CharactersView'
 import { InboxView } from './views/InboxView'
+import { ChaptersView } from './views/ChaptersView'
+import { NotesDesk, QuickNote } from './views/NotesDesk'
 import { SettingsView } from './views/SettingsView'
 import { WriteView } from './views/WriteView'
 import { Welcome } from './views/Welcome'
@@ -36,14 +38,14 @@ const TABS: { view: Route['view']; label: string; ico: string }[] = [
 ]
 
 export function App() {
-  const route = useRoute()
+  const requestedRoute = useRoute()
   const projects = useProjects()
   const [projectId, setProjectId] = useState(getCurrentProjectId)
-  const [capture, setCapture] = useState(false)
+  const [capture, setCapture] = useState<'note' | 'tools' | null>(null)
   const [searching, setSearching] = useState<string | null>(null)
   const [sync, setSync] = useState<SyncStatus>(getSyncStatus)
   const [fileSync, setFileSync] = useState<FileSyncState>(getFileSyncState)
-  const reveal = useReveal(route.view === 'text')
+  const reveal = useReveal(requestedRoute.view === 'text')
   // A brand-new, still empty story keeps its header in view until the first key: the author sees once where things are.
   const [fresh, setFresh] = useState(false)
   useEffect(() => {
@@ -89,7 +91,7 @@ export function App() {
       document.documentElement.style.removeProperty('--visual-top-offset')
       delete document.documentElement.dataset.keyboard
     }
-  }, [route.view])
+  }, [requestedRoute.view])
 
   useEffect(() => {
     // iOS Safari may still emit proprietary pinch gestures even with a locked
@@ -151,6 +153,12 @@ export function App() {
   }, [projects, projectId])
 
   const data = useProjectData(projectId)
+  useEffect(() => {
+    if (requestedRoute.view !== 'text' || !requestedRoute.resume || requestedRoute.sceneId || !data || data.project.id !== projectId) return
+    const scene = writingScene(data)
+    // Resolve once, so a bookmark arriving from another device cannot switch the open editor.
+    go(scene ? { view: 'text', sceneId: scene.id, resume: true } : { view: 'chapters' }, { replace: true })
+  }, [data, projectId, requestedRoute])
   // The board's undo history belongs to one story: switching stories starts it afresh.
   useEffect(() => clearHistory(), [projectId])
   useEffect(() => {
@@ -163,12 +171,10 @@ export function App() {
       .then(() => recountChars(projectId))
   }, [projectId])
 
-  // A story opens where it was left: the text, or the board for someone who plans first.
   const selectProject = useCallback((id: string, view?: 'text' | 'board' | 'book', sceneId?: string) => {
     setProjectId(id)
     setCurrentProjectId(id)
-    const target = view ?? lastView(id)
-    go(target === 'text' ? { view: 'text', sceneId } : { view: target })
+    go(view === 'board' || view === 'book' ? { view } : { view: 'text', sceneId, resume: !view && !sceneId })
   }, [])
   // Another page can open a story (a new edition, for one) without knowing how stories are switched.
   useEffect(() => {
@@ -176,21 +182,18 @@ export function App() {
       const { id, sceneId } = (e as CustomEvent<{ id: string; sceneId?: string }>).detail
       setProjectId(id)
       setCurrentProjectId(id)
-      go(sceneId ? { view: 'text', sceneId } : { view: 'board' })
+      go({ view: 'text', sceneId, resume: !sceneId })
     }
     window.addEventListener('manuscript:open', on)
     return () => window.removeEventListener('manuscript:open', on)
   }, [])
-  useEffect(() => {
-    if (projectId && (route.view === 'text' || route.view === 'board')) rememberView(projectId, route.view)
-  }, [projectId, route.view])
 
   useEffect(() => {
-    const captureNow = () => setCapture(true)
+    const captureNow = () => setCapture('tools')
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.code === 'KeyJ') {
         e.preventDefault()
-        setCapture(true)
+        setCapture('tools')
       }
       if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.code === 'KeyF') {
         e.preventDefault()
@@ -205,7 +208,7 @@ export function App() {
     }
   }, [])
 
-  if (projects === undefined || (projects.length > 0 && data === undefined)) {
+  if (projects === undefined || (projects.length > 0 && (!projectId || data === undefined || (data && data.project.id !== projectId)))) {
     return <div className="empty" style={{ paddingTop: '30vh' }}>Открываю…</div>
   }
   if (!projects.length || !data)
@@ -217,17 +220,20 @@ export function App() {
     )
 
   const closeCapture = () => {
-    setCapture(false)
+    setCapture(null)
     returnFocus()
   }
 
-  // "Текст" opens where the author stopped; with no scenes yet, the board is the place to start.
-  const textScene =
-    route.view === 'text'
-      ? (route.sceneId && data.sceneById.has(route.sceneId) ? route.sceneId : undefined) ??
-        (data.project.lastSceneId && data.sceneById.has(data.project.lastSceneId) ? data.project.lastSceneId : undefined) ??
-        data.scenes[0]?.id
-      : undefined
+  const bookmark = writingScene(data)
+  const route: Route = requestedRoute.view === 'text' && !requestedRoute.sceneId && !bookmark && (requestedRoute.resume || !data.scenes.length)
+    ? { view: 'chapters' }
+    : requestedRoute
+  const textScene = route.view === 'text'
+    ? (route.sceneId && data.sceneById.has(route.sceneId) ? route.sceneId : undefined) ?? bookmark?.id ?? data.scenes[0]?.id
+    : undefined
+  const resumePosition = route.view === 'text' && route.resume && data.project.lastWriting?.sceneId === textScene
+    ? data.project.lastWriting?.position
+    : undefined
 
   if (route.view === 'library' || route.view === 'settings' || route.view === 'help') {
     return (
@@ -251,7 +257,7 @@ export function App() {
               </button>
             ))}
           </nav>
-          {route.view !== 'library' && <button className="lib-back" onClick={() => go({ view: lastView(data.project.id) })}>
+          {route.view !== 'library' && <button className="lib-back" onClick={() => go({ view: 'text', resume: true })}>
             <span aria-hidden="true">←</span>
             <span className="lib-back-title">{data.project.title}</span>
           </button>}
@@ -271,35 +277,37 @@ export function App() {
       <AppHeader data={data} route={route} sceneId={textScene} safety={safety} onSearch={() => setSearching('')} />
       <BackupReminder />
       {route.view === 'text' && textScene && (
-        <WriteView key={textScene} data={data} sceneId={textScene} onSearch={(q) => setSearching(q ?? '')} />
+        <WriteView key={`${textScene}:${route.resume ? 'resume' : 'scene'}`} data={data} sceneId={textScene} resumePosition={resumePosition}
+          onQuickNote={() => setCapture('note')} onSearch={(q) => setSearching(q ?? '')} />
       )}
       {route.view === 'text' && !textScene && (
         <main className="page">
           <div className="empty card">
             <h2>Пока нет ни одной сцены</h2>
-            <p>Набросай главы и сцены на доске — одной строкой, без текста. Потом открывай любую и пиши.</p>
-            <button className="btn primary" onClick={() => go({ view: 'board' })}>
-              Открыть доску
+            <button className="btn primary" onClick={() => go({ view: 'chapters' })}>
+              Открыть главы
             </button>
           </div>
         </main>
       )}
       {route.view !== 'text' && (
         <main className={`page ${route.view === 'board' ? 'wide' : ''}`}>
+          {route.view === 'chapters' && <ChaptersView key={data.project.id} data={data} />}
           {route.view === 'board' && <BoardView data={data} />}
           {route.view === 'characters' && <CharactersView data={data} />}
           {route.view === 'lore' && <LoreView data={data} />}
-          {route.view === 'inbox' && <InboxView data={data} />}
+          {route.view === 'inbox' && (route.organize ? <NotesDesk data={data} /> : <InboxView data={data} />)}
           {route.view === 'book' && <BookView data={data} />}
         </main>
       )}
-      {route.view !== 'text' && (
-        <button className="fab" title="Быстрая запись: мысль, цитата, маячок (Ctrl/⌘ + J)" aria-label="Быстрая запись" onClick={() => setCapture(true)}>
+      {route.view !== 'text' && route.view !== 'chapters' && !(route.view === 'inbox' && route.organize) && (
+        <button className="fab" title="Быстрая запись: мысль, цитата, маячок (Ctrl/⌘ + J)" aria-label="Быстрая запись" onClick={() => setCapture('tools')}>
           <Icon name="bolt" size={22} />
         </button>
       )}
       <FocusDone data={data} />
-      {capture && <QuickCapture data={data} onClose={closeCapture} />}
+      {capture === 'note' && <QuickNote projectId={data.project.id} onClose={() => setCapture(null)} />}
+      {capture === 'tools' && <QuickCapture data={data} onClose={closeCapture} />}
       {searching !== null && <SearchModal data={data} initial={searching} onClose={() => setSearching(null)} />}
       <Toaster />
     </div>
@@ -309,19 +317,24 @@ export function App() {
 function AppHeader({ data, route, sceneId, safety, onSearch }: { data: ProjectData; route: Route; sceneId?: string; safety: DataSafetyStatus; onSearch: () => void }) {
   const scene = sceneId ? data.sceneById.get(sceneId) : undefined
   const chapterTitle = scene && data.chapterById.get(scene.chapterId)?.title
-  const inbox = data.notes.filter((n) => !n.archived && !n.sceneId && !n.used && !(n.characterIds ?? []).length).length
+  const inbox = data.notes.filter((n) => !n.archived && !n.sceneId && !n.used && !n.chapterIds?.some((id) => data.chapterIndex.has(id)) && !n.characterIds?.length).length
+  const openLibrary = async () => {
+    if (route.view !== 'text' || !session.flushEditor || await session.flushEditor()) go({ view: 'library' })
+  }
   return (
     <>
       <header className="app-header">
         <div className="crumb">
-          <button className="logo" title="Все истории" onClick={() => go({ view: 'library' })}>Manuscript.</button>
+          <button className="logo" title="Все истории" onClick={() => void openLibrary()}>Manuscript.</button>
           <span className="slash">/</span>
-          <button className="project-name project-home" aria-label={`Все истории · ${data.project.title}`} onClick={() => go({ view: 'library' })}>
+          <button className="project-name project-home" aria-label={`Все истории · ${data.project.title}`} onClick={() => void openLibrary()}>
             <span className="project-home-back" aria-hidden="true">‹</span>
             <span className="project-home-mobile">Все истории</span>
             <span className="project-home-title">{data.project.title}</span>
           </button>
-          <span className="project-current-title" title={data.project.title}>{data.project.title}</span>
+          {chapterTitle
+            ? <span className="mobile-current-chapter" title={chapterTitle}>{chapterTitle}</span>
+            : <span className="project-current-title" title={data.project.title}>{data.project.title}</span>}
           <button className="project-book-settings icon-btn" aria-label="Параметры книги" onClick={() => go({ view: 'book' })}>
             <Icon name="settings" size={16} />
           </button>
@@ -336,7 +349,6 @@ function AppHeader({ data, route, sceneId, safety, onSearch }: { data: ProjectDa
             <span className="data-safety-label">{safety.label}</span>
           </button>
         </div>
-        {chapterTitle && <span className="mobile-current-chapter" title={chapterTitle}>{chapterTitle}</span>}
         <WorkspaceTabs className="tabs tabs-desktop" route={route} inbox={inbox} onSearch={onSearch} />
       </header>
       <WorkspaceTabs className="tabs tabs-mobile" route={route} inbox={inbox} onSearch={onSearch} mobile />
@@ -350,8 +362,8 @@ function WorkspaceTabs({ className, route, inbox, onSearch, mobile }: { classNam
         {TABS.map((t) => (
           <button
             key={t.view}
-            aria-current={route.view === t.view || (t.view === 'characters' && route.view === 'lore') ? 'page' : undefined}
-            onClick={() => go({ view: t.view } as Route)}
+            aria-current={route.view === t.view || (t.view === 'text' && route.view === 'chapters') || (t.view === 'characters' && route.view === 'lore') ? 'page' : undefined}
+            onClick={() => go(t.view === 'text' ? { view: 'text', resume: true } : { view: t.view } as Route)}
           >
             <span className="tab-ico">
               <Icon name={t.ico} />
@@ -405,22 +417,6 @@ function BackupReminder() {
       </button>
     </div>
   )
-}
-
-const VIEW_KEY = 'manuscript.view.'
-function lastView(projectId: string): 'text' | 'board' {
-  try {
-    return localStorage.getItem(VIEW_KEY + projectId) === 'board' ? 'board' : 'text'
-  } catch {
-    return 'text'
-  }
-}
-function rememberView(projectId: string, view: 'text' | 'board') {
-  try {
-    localStorage.setItem(VIEW_KEY + projectId, view)
-  } catch {
-    /* ignore */
-  }
 }
 
 /**

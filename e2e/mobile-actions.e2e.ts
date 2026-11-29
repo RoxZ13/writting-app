@@ -80,7 +80,7 @@ test.describe('mobile actions stay reachable', () => {
     await people.getByPlaceholder('Имя героя').press('Enter')
     await expect(people.locator('.ref-chip.on').filter({ hasText: 'Арина' })).toBeVisible()
 
-    await sheet.getByRole('button', { name: 'Закрыть' }).click()
+    await sheet.getByRole('button', { name: 'Готово', exact: true }).click()
     await page.reload()
     const reopened = await openOnlySceneCard(page)
     await expect(reopened.locator('summary').filter({ hasText: 'Линии' })).toContainText('Расследование')
@@ -218,23 +218,18 @@ test.describe('mobile actions stay reachable', () => {
     await expect(page.getByRole('heading', { name: 'Заметки' })).toBeVisible()
   })
 
-  test('the scene list opens only on request as a bottom sheet and controls do not overlap', async ({ page }) => {
+  test('the chapter picker opens on request and controls fit a narrow phone', async ({ page }) => {
     // Narrower than current iPhones: if it fits here, ordinary phones have room too.
     const viewport = { width: 320, height: 700 }
     await page.setViewportSize(viewport)
     await startStory(page)
-    const sheet = page.locator('.write-side')
-    await expect(sheet).toBeHidden()
-    await page.getByRole('button', { name: 'Главы', exact: true }).click()
-    await expect(sheet).toBeVisible()
-    const box = await sheet.boundingBox()
-    expect(box).not.toBeNull()
-    expect(box!.y).toBeGreaterThan(150)
-    expect(Math.abs(box!.y + box!.height - viewport.height)).toBeLessThanOrEqual(2)
-    await expect(sheet.getByRole('navigation', { name: 'Главы и сцены' })).toBeVisible()
-
+    const documents = page.locator('.chapter-documents')
+    await expect(documents).toBeHidden()
     await assertNoOverlap(page.locator('.write-top').getByRole('button'))
-    await assertNoOverlap(page.locator('.tabs > button'))
+    await page.getByRole('button', { name: 'Главы', exact: true }).click()
+    await expect(documents.getByRole('button', { name: 'Глава 1', exact: true })).toBeVisible()
+    expect(await page.locator('body').evaluate((body) => body.scrollWidth)).toBeLessThanOrEqual(viewport.width)
+    await assertNoOverlap(page.locator('.tabs-mobile > button'))
   })
 
   test('rewriting keeps the new page first and opens the old text as a bottom sheet', async ({ page }) => {

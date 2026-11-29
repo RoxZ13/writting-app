@@ -122,7 +122,6 @@ export function BoardView({ data }: { data: ProjectData }) {
   const montagePool = useRef<HTMLDetailsElement>(null)
   const [moveConflict, setMoveConflict] = useState<SceneOrderConflict | null>(null)
   const [chapterDestination, setChapterDestination] = useState<{ id: string }>()
-  const [montageActions, setMontageActions] = useState<string | null>(null)
   const [transitionFrom, setTransitionFrom] = useState<string | null>(null)
   const sceneInSheet = openScene ? data.sceneById.get(openScene) : undefined
   const sourceScene = transitionFrom ? data.sceneById.get(transitionFrom) : undefined
@@ -285,12 +284,8 @@ export function BoardView({ data }: { data: ProjectData }) {
       data={data}
       scene={scene}
       lens={lens}
-      onOpen={() => { setPlacementSceneId(null); setMontageActions(null); setOpenScene(scene.id) }}
+      onOpen={() => { setPlacementSceneId(null); setOpenScene(scene.id) }}
       onPickPosition={() => { setPlacementSceneId(scene.id); setOpenScene(scene.id) }}
-      onTransition={canPlanTransition(scene.id) ? () => openTransition(scene.id) : undefined}
-      actionsOpen={montageActions === scene.id}
-      onActions={() => setMontageActions((id) => id === scene.id ? null : scene.id)}
-      onCloseActions={() => setMontageActions(null)}
     />
   ) : undefined
   const renderChapter = ({ chapter, scenes }: ProjectData['outline'][number], focused = false) => {
@@ -1344,16 +1339,12 @@ function TimelineChapterActions({
   )
 }
 
-function MobileMontageScene({ data, scene, lens, onOpen, onPickPosition, onTransition, actionsOpen, onActions, onCloseActions }: {
+function MobileMontageScene({ data, scene, lens, onOpen, onPickPosition }: {
   data: ProjectData
   scene: Scene
   lens: Lens
   onOpen: () => void
   onPickPosition: () => void
-  onTransition?: () => void
-  actionsOpen: boolean
-  onActions: () => void
-  onCloseActions: () => void
 }) {
   const locked = isLocked(data, scene.chapterId)
   const { setNodeRef, setActivatorNodeRef, listeners, isDragging, isOver } = useSortable({ id: scene.id, disabled: locked })
@@ -1364,9 +1355,9 @@ function MobileMontageScene({ data, scene, lens, onOpen, onPickPosition, onTrans
   const sub = scene.goal || scene.excerpt
   return <div className="montage-touch-item" data-scene-id={scene.id}>
     <div ref={setNodeRef} className="montage-touch-card" data-dragging={isDragging || undefined} data-drop-at={side}>
-      <button type="button" ref={setActivatorNodeRef} {...listeners}
+      <button type="button"
         className={`tl-scene card-scene ${current ? 'current' : ''} ${dims(lens, scene, data) ? 'dim' : ''} ${scene.node ? 'node' : ''}`}
-        aria-label={name} aria-description={locked ? 'Глава зафиксирована' : 'Удержи и потяни для переноса'}
+        aria-label={name}
         onContextMenu={(event) => event.preventDefault()} onClick={onOpen}>
         {scene.node ? <span className="ln-key" title="Ключевая сцена" /> : <span className="status-dot" style={{ background: statusOf(scene.status).color }} />}
         <span className="tl-text">
@@ -1375,11 +1366,11 @@ function MobileMontageScene({ data, scene, lens, onOpen, onPickPosition, onTrans
           {sub && <span className="tl-sub">{sub}</span>}
         </span>
       </button>
-      <button type="button" className="montage-scene-more" aria-label={`Действия со сценой «${name}»`} aria-expanded={actionsOpen} onClick={onActions}>
-        <Icon name="more" size={18} />
-      </button>
+      {!locked && <button type="button" className="montage-scene-move" ref={setActivatorNodeRef} {...listeners}
+        aria-label={`Перенести сцену «${name}»`} onClick={onPickPosition} onContextMenu={(event) => event.preventDefault()}>
+        <span>Перенести</span>
+      </button>}
     </div>
-    {actionsOpen && <SceneActions data={data} scene={scene} onClose={onCloseActions} onPickPosition={onPickPosition} onTransition={onTransition} />}
   </div>
 }
 

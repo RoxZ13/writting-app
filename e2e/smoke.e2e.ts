@@ -10,7 +10,7 @@ test('a new story opens a page you can type into, with typography', async ({ pag
   await expect(page.locator('.scene-head-title')).toHaveCount(0)
   await expect(page.locator('.scene-head-chapter')).toHaveCount(0)
   await expect(page.locator('input[value="Первая сцена"]')).toHaveCount(0)
-  await expect(page.locator('.scene-nav-tool')).toContainText('Главы')
+  await expect(page.locator('.chapter-hub-tool')).toContainText('Главы')
   await expect(page.locator('.volume-trigger')).toHaveCount(0)
   await editor.click()
   await page.keyboard.type('- Привет... "Тест" -- проверка')

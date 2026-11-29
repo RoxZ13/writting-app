@@ -78,15 +78,10 @@ export async function openWorkspaceTab(page: Page, name: 'Текст' | 'Дос�
     await button.click()
     return
   }
-  const plot = page.locator('.write-plot-tool:visible')
-  if (name === 'Доска' && await plot.isVisible()) {
-    await plot.click()
-    return
-  }
-  const menu = page.locator('.write-menu')
-  const more = page.locator('.write-top').getByRole('button', { name: 'Ещё', exact: true })
-  await more.click()
-  await menu.getByRole('button', { name: label }).click()
+  await page.locator('.write-top').getByRole('button', { name: 'Главы', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Главы', exact: true })).toBeVisible()
+  if (name === 'Доска') await page.getByRole('button', { name: 'Доска сюжета', exact: true }).click()
+  else await button.click()
 }
 
 export async function openChapterProgress(page: Page) {

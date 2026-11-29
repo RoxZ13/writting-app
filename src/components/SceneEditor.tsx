@@ -5,8 +5,8 @@ import StarterKit from '@tiptap/starter-kit'
 import { Focus, Placeholder } from '@tiptap/extensions'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { useEffect, useRef, useState } from 'react'
-import { db, type Note, type Scene, type SceneText } from '../db/db'
-import { patch, save, snapshotScene } from '../db/repo'
+import { db, type Note, type Project, type Scene, type SceneText } from '../db/db'
+import { atomic, patch, save, snapshotScene } from '../db/repo'
 import { docCharCount, docParagraphs, docWordCount } from '../lib/text'
 import { makeExcerpt } from '../lib/importer'
 import { session } from '../lib/session'
@@ -23,6 +23,8 @@ import { createSaver } from '../lib/saver'
 import { applyPendingRestore } from '../lib/stash'
 import { TextFormat } from './TextFormat'
 
+export type InsertChapterNote = (note: Note) => Promise<boolean>
+
 export interface SelectionAction {
   kind: 'setup' | 'payoff' | 'comment' | 'reference'
   from: number
@@ -37,6 +39,7 @@ export interface SelectionAction {
 export function SceneEditor({
   scene,
   initial,
+  resumePosition,
   onReady,
   onWords,
   onSaved,
@@ -48,7 +51,8 @@ export function SceneEditor({
 }: {
   scene: Scene
   initial: SceneText
-  onReady: (editor: Editor, saveNow: () => Promise<boolean>) => void
+  resumePosition?: number
+  onReady: (editor: Editor, saveNow: () => Promise<boolean>, insertNote: InsertChapterNote) => void
   onTextTap?: () => void
   showSelectionFormat: boolean
   onWords: (n: number, chars: number) => void
@@ -59,8 +63,7 @@ export function SceneEditor({
   onCommentClick?: (noteId: string) => void
 }) {
   const lastSavedAt = useRef(initial.updatedAt)
-  /** Latest editor state, kept so the final save still works after the editor is destroyed. */
-  const latest = useRef<Editor['state'] | null>(null)
+  const pendingNote = useRef<string | undefined>(undefined)
   /** Always the newest props, so the saver (created once) never works with stale callbacks. */
   const live = useRef({ scene, initial, onWords, onSaved })
   useEffect(() => {
@@ -70,23 +73,36 @@ export function SceneEditor({
   const touchStart = useRef<{ x: number; y: number } | null>(null)
 
   const [saver] = useState(() =>
-    createSaver<Editor['state']>({
+    createSaver<{ state: Editor['state']; editedAt: number; noteId?: string }>({
       delay: 800,
       retryDelay: 3000,
-      write: async (state) => {
+      write: async ({ state, editedAt, noteId }) => {
         const { scene, initial, onWords } = live.current
         const content = state.doc.toJSON()
         const wordCount = docWordCount(content)
         const charCount = docCharCount(content)
         // Another device's (or tab's) text arrived while this one was being typed: keep it in versions before writing over it.
         // Check and write in one transaction, so no other write can slip in between them.
-        const saved = await db.transaction('rw', db.texts, db.snapshots, db.outbox, db.meta, async () => {
+        const saved = await atomic(['projects', 'texts', 'snapshots', 'notes'], async () => {
           const stored = await db.texts.get(scene.id)
           if (stored && stored.updatedAt > lastSavedAt.current && JSON.stringify(stored.content) !== JSON.stringify(content)) {
             await snapshotScene(stored, 'Версия с другого устройства (конфликт синхронизации)')
           }
-          return save<SceneText>('texts', { ...initial, content, wordCount })
+          const savedText = await save<SceneText>('texts', { ...initial, content, wordCount })
+          const project = await db.projects.get(scene.projectId)
+          if (project && !project.deleted && (!project.lastWriting || project.lastWriting.editedAt <= editedAt)) {
+            await patch<Project>('projects', scene.projectId, {
+              lastSceneId: scene.id,
+              lastWriting: { sceneId: scene.id, position: state.selection.head, editedAt },
+            })
+          }
+          if (noteId) {
+            const note = await db.notes.get(noteId)
+            if (note && !note.deleted && !note.used) await patch<Note>('notes', noteId, { used: true })
+          }
+          return savedText
         })
+        if (noteId && pendingNote.current === noteId) pendingNote.current = undefined
         lastSavedAt.current = saved.updatedAt
         onWords(wordCount, charCount)
         const current = await db.scenes.get(scene.id)
@@ -155,14 +171,11 @@ export function SceneEditor({
         return false
       },
     },
-    onSelectionUpdate: ({ editor }) => {
-      latest.current = editor.state
-      keepLineCentered(editor)
-    },
+    onSelectionUpdate: ({ editor }) => keepLineCentered(editor),
     onUpdate: ({ editor }) => {
-      latest.current = editor.state
       keepLineCentered(editor)
-      saver.change(() => latest.current ?? editor.state)
+      const edit = { state: editor.state, editedAt: Date.now() }
+      saver.change(() => ({ ...edit, noteId: pendingNote.current }))
     },
   })
 
@@ -170,8 +183,22 @@ export function SceneEditor({
   useEffect(() => {
     if (!editor) return
     session.editor = editor
-    onReady(editor, saver.flush)
-    const pos = Math.min(scene.lastPos ?? editor.state.doc.content.size, editor.state.doc.content.size - 1)
+    session.flushEditor = saver.flush
+    onReady(editor, saver.flush, async (note) => {
+      if (pendingNote.current || editor.isDestroyed || !note.text.trim()) return false
+      const { head } = editor.state.selection
+      const content = note.text.split(/\r?\n/).flatMap((line, i) => [
+        ...(i ? [{ type: 'hardBreak' }] : []),
+        ...(line ? [{ type: 'text', text: line }] : []),
+      ])
+      pendingNote.current = note.id
+      if (!editor.commands.insertContentAt(head, content)) {
+        pendingNote.current = undefined
+        return false
+      }
+      return saver.flush()
+    })
+    const pos = Math.min(resumePosition ?? scene.lastPos ?? editor.state.doc.content.size, editor.state.doc.content.size - 1)
     editor.commands.setTextSelection(Math.max(1, pos))
     requestAnimationFrame(() => {
       // The scene may already be closed (a quick jump to the next one).
@@ -192,15 +219,14 @@ export function SceneEditor({
     return () => {
       document.removeEventListener('visibilitychange', onHidden)
       window.removeEventListener('pagehide', onPageHide)
-      const pos = (latest.current ?? editor.state).selection.from
       if (saver.isDirty()) {
         void saver.flush()
         saver.dispose()
-      } else
-        void db.scenes.get(scene.id).then((s) => {
-          if (s && s.lastPos !== pos) void patch<Scene>('scenes', scene.id, { lastPos: pos })
-        })
-      if (session.editor === editor) session.editor = null
+      }
+      if (session.editor === editor) {
+        session.editor = null
+        session.flushEditor = undefined
+      }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editor])
@@ -225,7 +251,6 @@ export function SceneEditor({
       const { from } = editor.state.selection
       editor.commands.setContent(remote.content as object, { emitUpdate: false })
       editor.commands.setTextSelection(Math.min(from, editor.state.doc.content.size - 1))
-      latest.current = editor.state
       onWords(remote.wordCount, docCharCount(remote.content))
     }
   }, [remote, editor, onWords, saver])
@@ -249,7 +274,7 @@ export function SceneEditor({
           <button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => act('reference')}>Добавить…</button>
         </div>
       </BubbleMenu>
-      <EditorContent editor={editor} onPointerDown={(event) => {
+      <EditorContent editor={editor} className="scene-text-entry" onPointerDown={(event) => {
         touchStart.current = event.pointerType === 'touch' ? { x: event.clientX, y: event.clientY } : null
       }} onPointerMove={(event) => {
         const tap = touchStart.current

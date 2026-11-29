@@ -1,14 +1,14 @@
 import type { Editor } from '@tiptap/react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { db, type Marker, type Note, type Project, type Scene, type SceneText } from '../db/db'
+import { db, type Marker, type Note, type Scene, type SceneText } from '../db/db'
 import { createMarker, createNote, createScene, patch, save, snapshotScene } from '../db/repo'
 import { SceneNow, ScenePlan, sceneMarkers } from '../components/ScenePlan'
 import { Icon } from '../components/Icon'
 import { BookExport } from '../components/BookExport'
 import { MarkerCard } from '../components/MarkerCard'
 import { PlacePicker } from '../components/Refs'
-import { SceneEditor, type SelectionAction } from '../components/SceneEditor'
+import { SceneEditor, type InsertChapterNote, type SelectionAction } from '../components/SceneEditor'
 import { SelectionReference } from '../components/SelectionReference'
 import { TextFormat } from '../components/TextFormat'
 import { stashSelection } from '../lib/stash'
@@ -33,6 +33,7 @@ import { FindBar } from '../components/FindBar'
 import { typesetDoc } from '../components/Typography'
 import { Shortcuts } from '../components/Shortcuts'
 import { SceneActions, SceneGestureButton } from '../components/SceneActions'
+import { chapterNotes } from './NotesDesk'
 
 type Mode = 'write' | 'edit' | 'rewrite'
 type MenuTool = [icon: string, label: string, keys: string, run: () => void]
@@ -97,7 +98,9 @@ function selectionForMarker(editor: Editor): SelectionAction {
   return { kind: 'setup', from, to, text: editor.state.doc.textBetween(from, to, ' ') }
 }
 
-export function WriteView({ data, sceneId, onSearch }: { data: ProjectData; sceneId: string; onSearch: (query?: string) => void }) {
+export function WriteView({ data, sceneId, resumePosition, onQuickNote, onSearch }: {
+  data: ProjectData; sceneId: string; resumePosition?: number; onQuickNote: () => void; onSearch: (query?: string) => void
+}) {
   const compact = useSyncExternalStore(subscribeToCompactToolbar, isCompactToolbar)
   const scene = data.sceneById.get(sceneId)
   const text = useLiveQuery(() => db.texts.get(sceneId), [sceneId])
@@ -117,6 +120,9 @@ export function WriteView({ data, sceneId, onSearch }: { data: ProjectData; scen
   const [writingSession, setWritingSession] = useState(false)
   const [savingSession, setSavingSession] = useState(false)
   const saveNow = useRef<() => Promise<boolean>>(() => Promise.resolve(true))
+  const insertNote = useRef<InsertChapterNote>(() => Promise.resolve(false))
+  const [insertingNote, setInsertingNote] = useState<string>()
+  const [showChapterNotes, setShowChapterNotes] = useState(false)
   const { sprint, left } = useSprint()
   // Focus, as in Ulysses: while the timer runs only the text is on screen; the bars come back at the top edge.
   const focusRun = !!sprint && sprint.projectId === data.project.id && left > 0
@@ -240,14 +246,11 @@ export function WriteView({ data, sceneId, onSearch }: { data: ProjectData; scen
     else toast('Кавычки, тире и пробелы уже оформлены')
   }
 
-  // Remember where the author is — this powers "continue where I stopped" on every device.
   useEffect(() => {
     session.sceneId = sceneId
-    if (data.project.lastSceneId !== sceneId) void patch<Project>('projects', data.project.id, { lastSceneId: sceneId })
     return () => {
       if (session.sceneId === sceneId) session.sceneId = undefined
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sceneId])
 
   const persistPanels = (next: typeof panels) => {
@@ -298,8 +301,9 @@ export function WriteView({ data, sceneId, onSearch }: { data: ProjectData; scen
   const [saved, setSaved] = useState(true)
   // Whether the story was empty when the page opened.
   const [storyEmpty] = useState(() => [...data.scenes, ...data.pool.scenes].every((s) => !s.wordCount))
-  const onReady = useCallback((ed: Editor, flush: () => Promise<boolean>) => {
+  const onReady = useCallback((ed: Editor, flush: () => Promise<boolean>, insert: InsertChapterNote) => {
     saveNow.current = flush
+    insertNote.current = insert
     setEditor(ed)
   }, [])
 
@@ -345,13 +349,13 @@ export function WriteView({ data, sceneId, onSearch }: { data: ProjectData; scen
     .filter(Boolean)
     .join(' ')
   const chapter = data.chapterById.get(scene.chapterId)
+  const notes = chapterNotes(data, scene.chapterId)
   const due = sceneMarkers(data, scene).toPay.length
   const beatsDone = scene.beats.filter((b) => b.done).length
   const liveChars = live?.id === scene.id ? live.chars : (scene.charCount ?? 0)
   const chapterScenes = chapter && !chapter.pool ? data.scenes.filter((s) => s.chapterId === scene.chapterId) : []
   const wholeChapter = chapterScenes.length === 1 && (!scene.title.trim() || scene.title === 'Первая сцена')
   const quickMenuTools: MenuTool[] = [
-    ['bolt', 'Быстрая заметка', isMac ? '⌘J' : 'Ctrl+J', () => window.dispatchEvent(new Event('manuscript:capture'))],
     ['search', 'Найти и заменить', isMac ? '⌘⇧H' : 'Ctrl+H', () => setFind({ replace: true })],
   ]
   const textTools: MenuTool[] = [
@@ -362,11 +366,9 @@ export function WriteView({ data, sceneId, onSearch }: { data: ProjectData; scen
     if (await saveNow.current()) setExportOpen(true)
     else toast('Сначала нужно сохранить текст. Попробуй ещё раз.')
   }
-  const sectionTools: MenuTool[] = [
-    ['plan', compact ? 'Сюжет' : 'Доска', '', () => go({ view: 'board' })],
-    ['people', 'Герои', '', () => go({ view: 'characters' })],
-    ['inbox', 'Заметки', '', () => go({ view: 'inbox' })],
-  ]
+  const openChapters = async () => {
+    if (await saveNow.current()) go({ view: 'chapters' })
+  }
   const renderMenuTool = ([ico, label, keys, run]: MenuTool) => (
     <button
       key={label}
@@ -393,22 +395,25 @@ export function WriteView({ data, sceneId, onSearch }: { data: ProjectData; scen
       <div className="write-center">
         <div className="write-top">
           {compact && writingSession && editor && <TextFormat editor={editor} />}
-          <button
+          <button type="button" className="tool chapter-hub-tool" onClick={() => void openChapters()}>
+            <Icon name="panel" size={17} /> Главы
+          </button>
+          {!compact && <button
             className={`tool scene-nav-tool ${panels.nav ? 'on' : ''}`}
             title={panels.nav ? `Скрыть ${wholeChapter ? 'главы' : 'сцены'}` : `Показать ${wholeChapter ? 'главы' : 'сцены'}`}
             aria-expanded={panels.nav}
             onClick={() => togglePanel('nav')}
           >
             <Icon name="panel" size={17} />
-            <span className="tool-label">{wholeChapter ? 'Главы' : 'Сцены'}</span>
-          </button>
+            <span className="tool-label">Структура</span>
+          </button>}
           {compact && (
             <button type="button" className="tool writing-session-toggle" disabled={!editor || savingSession} onClick={() => void toggleWritingSession()}>
               <Icon name={writingSession ? 'check' : 'pen'} size={18} />
               {savingSession ? 'Сохраняю…' : writingSession ? 'Готово' : 'Писать'}
             </button>
           )}
-          {compact && !writingSession && <button type="button" className="tool write-plot-tool" onClick={() => go({ view: 'board' })}>Сюжет</button>}
+          <button type="button" className="tool quick-note-tool" onClick={onQuickNote}>+ Заметка</button>
           <div className="crumbs">
             {!wholeChapter && <span className="hide-sm" style={{ whiteSpace: 'nowrap' }}>{chapter?.title} ›</span>}
             <span className="crumb-scene">{wholeChapter ? chapter?.title : sceneName(data, scene)}</span>
@@ -490,10 +495,6 @@ export function WriteView({ data, sceneId, onSearch }: { data: ProjectData; scen
                   {compact && renderMenuTool(['sidebar', `О ${wholeChapter ? 'главе' : 'сцене'}`, '', () => togglePanel('plan')])}
                   {textTools.map(renderMenuTool)}
                   {!compact && renderMenuTool(['type', 'Масштаб листа', '', () => setPageScale(loadTypo().pageScale)])}
-                  {compact && <div className="write-menu-sections">
-                    <span>Разделы книги</span>
-                    {sectionTools.map(renderMenuTool)}
-                  </div>}
                   {!compact && (
                     <button
                       className="menu-foot"
@@ -525,6 +526,21 @@ export function WriteView({ data, sceneId, onSearch }: { data: ProjectData; scen
         <div className="passport-wrap">
           <SceneNow data={data} scene={scene} wholeChapter={wholeChapter} onOpenPlan={openPlan} />
         </div>
+        {notes.length > 0 && <section className="writing-chapter-notes" aria-label="Заметки к главе" data-expanded={showChapterNotes || undefined}>
+          <button type="button" className="btn ghost sm" aria-expanded={showChapterNotes} onClick={() => setShowChapterNotes(!showChapterNotes)}>
+            Заметки к главе · {notes.length}
+          </button>
+          {showChapterNotes && notes.map((note) => <article className="desk-note" key={note.id}>
+            <p>{note.text}</p>
+            {note.used ? <span className="desk-note-used">Вставлено в текст</span> : <button type="button" className="btn sm" disabled={!editor || !!insertingNote}
+              onMouseDown={(event) => event.preventDefault()} onClick={async () => {
+                setInsertingNote(note.id)
+                const inserted = await insertNote.current(note)
+                setInsertingNote(undefined)
+                if (inserted) toast('Вставлено в текст')
+              }}>{insertingNote === note.id ? 'Вставляю…' : 'Вставить в текст'}</button>}
+          </article>)}
+        </section>}
         <div className="editor-area">
           {rewriting && <RewriteOld scene={scene} editor={editor} onOpenPlan={openPlan} onDone={() => setModeState('write')} />}
           <div className="editor-wrap">
@@ -533,6 +549,7 @@ export function WriteView({ data, sceneId, onSearch }: { data: ProjectData; scen
               <SceneEditor
                 scene={scene}
                 initial={text}
+                resumePosition={resumePosition}
                 onReady={onReady}
                 onWords={onWords}
                 onSaved={setSaved}
